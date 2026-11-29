@@ -219,6 +219,8 @@ bridge:
 
 Codex 仍可用：`bridge.default_harness: codex`。同一私聊续 **Codex thread**（`codex exec resume <thread_id>`）。
 
+**只读与续聊**：Codex 的沙箱（`-s read-only`）只在 **新开** `codex exec` 时生效；`exec resume` **不能**再改沙箱。Bridge 会在 `codex_sessions.json` 记录 `inbound_read_only`；若与当前配置不一致，或旧绑定无该字段，则自动 **开新 thread**（带正确 `-s`），不再 `resume`，避免黄字 `sandbox is ignored`。手动重置：`fnotify codex reset`。
+
 关闭 Codex 实时进度：`bridge.codex.live_progress: false`。
 
 **后台常驻（推荐）**：用 macOS `launchd` 托管，进程崩溃会自动拉起，且**不依赖 Cursor/终端会话**（在 Agent 里 `nohup` 起的 bridge 常会随会话结束被杀掉）：

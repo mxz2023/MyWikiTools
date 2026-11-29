@@ -14,7 +14,11 @@ from pathlib import Path
 from typing import Any
 
 from feishu_notify.bridge.inbound_policy import inbound_read_only
-from feishu_notify.harnesses.codex.sessions import get_thread_id, put_thread_id, session_key
+from feishu_notify.harnesses.codex.sessions import (
+    put_thread_id,
+    session_key,
+    thread_id_for_policy,
+)
 
 
 def bridge_config(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -81,7 +85,8 @@ def _append_codex_flags(
     if opts.get("skip_git_repo_check", True):
         cmd.append("--skip-git-repo-check")
     read_only = inbound_read_only(cfg)
-    if read_only:
+    if read_only and not resume:
+        # 只读沙箱只能在 ``exec`` 开新会话时用 ``-s``；``resume`` 沿用首次会话设置，不能覆盖
         cmd.extend(["-s", "read-only"])
     elif resume:
         if opts.get("approve_for_me", True):
@@ -213,7 +218,8 @@ def run_codex_turn(
     heartbeat_sec: float = 8.0,
 ) -> CodexTurnResult:
     key = session_key(chat_id)
-    thread_id = get_thread_id(key)
+    ro = inbound_read_only(cfg)
+    thread_id = thread_id_for_policy(key, inbound_read_only=ro)
     fd, last_path = tempfile.mkstemp(suffix=".txt", prefix="fnotify-codex-")
     os.close(fd)
     last_msg = Path(last_path)
@@ -247,12 +253,13 @@ def run_codex_turn(
             bufsize=1,
         )
         stdout_chunks: list[str] = []
+        stderr_chunks: list[str] = []
         stop = threading.Event()
 
         def _stderr_drain() -> None:
             assert proc.stderr is not None
-            for _line in proc.stderr:
-                pass
+            for line in proc.stderr:
+                stderr_chunks.append(line)
 
         def _heartbeat() -> None:
             if not progress_heartbeat:
@@ -260,7 +267,8 @@ def run_codex_turn(
             while not stop.wait(heartbeat_sec):
                 progress_heartbeat()
 
-        threading.Thread(target=_stderr_drain, daemon=True).start()
+        stderr_thread = threading.Thread(target=_stderr_drain, daemon=True)
+        stderr_thread.start()
         hb_thread = None
         if progress_heartbeat:
             hb_thread = threading.Thread(target=_heartbeat, daemon=True)
@@ -296,26 +304,38 @@ def run_codex_turn(
                 proc.wait(timeout=5)
                 raise
 
+        stderr_thread.join(timeout=5)
         stdout = "".join(stdout_chunks)
+        stderr_text = "".join(stderr_chunks).strip()
         new_thread = _parse_thread_id_from_jsonl(stdout) or thread_id
         if new_thread and new_thread != thread_id:
             opts = codex_options(cfg)
             name = opts.get("thread_name") or "Feishu Bot"
-            put_thread_id(key, new_thread, thread_name=str(name))
+            put_thread_id(
+                key,
+                new_thread,
+                thread_name=str(name),
+                inbound_read_only=ro,
+            )
 
         output = ""
         if last_msg.is_file():
             output = last_msg.read_text(encoding="utf-8").strip()
         if not output:
             output = _parse_agent_text_from_jsonl(stdout)
-        if not output and proc.stderr:
-            output = proc.stderr.strip()
+        if not output and stderr_text:
+            output = stderr_text
 
         fail = _extract_turn_failed(stdout)
         ok = proc.returncode == 0 and not fail
         err = None
         if fail:
             err = _clean_model_error(fail)
+            if not output:
+                output = err
+            ok = False
+        elif proc.returncode != 0:
+            err = stderr_text or f"Codex 退出码 {proc.returncode}"
             if not output:
                 output = err
             ok = False

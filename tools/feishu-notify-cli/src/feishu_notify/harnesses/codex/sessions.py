@@ -34,12 +34,31 @@ def session_key(chat_id: str | None, *, fallback: str = "feishu-dm-self") -> str
     return fallback
 
 
-def get_thread_id(key: str, *, store_path: Path | None = None) -> str | None:
+def _session_row(key: str, *, store_path: Path | None = None) -> dict[str, Any] | None:
     row = (_load(store_path).get("sessions") or {}).get(key)
-    if not isinstance(row, dict):
+    return row if isinstance(row, dict) else None
+
+
+def get_thread_id(key: str, *, store_path: Path | None = None) -> str | None:
+    row = _session_row(key, store_path=store_path)
+    if row is None:
         return None
     tid = row.get("thread_id")
     return str(tid).strip() if isinstance(tid, str) and tid.strip() else None
+
+
+def session_inbound_read_only(key: str, *, store_path: Path | None = None) -> bool | None:
+    """Whether the stored Codex thread was opened with bridge inbound read_only.
+
+    ``None`` means legacy rows (before we tracked policy) — caller must not resume
+    when current policy is read-only.
+    """
+    row = _session_row(key, store_path=store_path)
+    if row is None:
+        return None
+    if "inbound_read_only" not in row:
+        return None
+    return bool(row.get("inbound_read_only"))
 
 
 def put_thread_id(
@@ -47,16 +66,39 @@ def put_thread_id(
     thread_id: str,
     *,
     thread_name: str | None = None,
+    inbound_read_only: bool | None = None,
     store_path: Path | None = None,
 ) -> None:
     data = _load(store_path)
     sessions = data.setdefault("sessions", {})
-    sessions[key] = {
+    prev = sessions.get(key) if isinstance(sessions.get(key), dict) else {}
+    row: dict[str, Any] = {
         "thread_id": thread_id,
-        "thread_name": thread_name or sessions.get(key, {}).get("thread_name") or "Feishu Bot",
+        "thread_name": thread_name or prev.get("thread_name") or "Feishu Bot",
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
+    if inbound_read_only is not None:
+        row["inbound_read_only"] = inbound_read_only
+    elif isinstance(prev.get("inbound_read_only"), bool):
+        row["inbound_read_only"] = prev["inbound_read_only"]
+    sessions[key] = row
     _save(data, store_path)
+
+
+def thread_id_for_policy(
+    key: str,
+    *,
+    inbound_read_only: bool,
+    store_path: Path | None = None,
+) -> str | None:
+    """Return thread_id only if it matches the current inbound read_only policy."""
+    tid = get_thread_id(key, store_path=store_path)
+    if not tid:
+        return None
+    stored = session_inbound_read_only(key, store_path=store_path)
+    if stored is None or stored != inbound_read_only:
+        return None
+    return tid
 
 
 def clear_thread(key: str, *, store_path: Path | None = None) -> bool:
