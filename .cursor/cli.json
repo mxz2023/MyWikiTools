@@ -1,6 +1,11 @@
 {
   "permissions": {
-    "allow": ["WebFetch(*)", "Read(**)"],
-    "deny": ["Write(**)"]
+    "allow": [
+      "WebFetch(*)",
+      "Read(**)"
+    ],
+    "deny": [
+      "Write(**)"
+    ]
   }
 }
