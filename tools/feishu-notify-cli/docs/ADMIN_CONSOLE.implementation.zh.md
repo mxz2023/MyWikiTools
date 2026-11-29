@@ -107,7 +107,7 @@ cd /Users/gemini/Code/MyWikiTools/.worktrees/fnotify-admin
    - 白名单：`bridge.default_harness`, `bridge.read_only`, `bridge.workspace`（只读 GET）
    - PATCH 后 `reload=True` 默认 kickstart
 3. **bridge_control**
-   - `GET /api/v1/bridge/status`：`running`/`not_loaded`、从 config 读 harness/workspace
+   - `GET /api/v1/monitor/status`：`stack_report`（服务状态、harness、hints）
    - `POST /api/v1/bridge/reload`
 4. **harnesses API**
    - `GET /api/v1/harnesses`：`[{id, label, allowed}]`

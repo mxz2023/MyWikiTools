@@ -133,17 +133,31 @@ def install_stack(
     }
 
 
-def start_stack(*, dry_run: bool = False) -> dict:
-    results = []
-    for label in (BRIDGE_LABEL, ADMIN_LABEL):
-        target = _gui_target(label)
-        p = _run(["launchctl", "kickstart", "-k", target], dry_run=dry_run)
+def _kickstart_label(label: str, *, dry_run: bool = False) -> dict:
+    target = _gui_target(label)
+    p = _run(["launchctl", "kickstart", "-k", target], dry_run=dry_run)
+    ok = p.returncode == 0
+    if not ok and not dry_run:
+        _run(
+            ["launchctl", "bootstrap", f"gui/{os.getuid()}", _plist_path(label)],
+            dry_run=False,
+        )
+        p = _run(["launchctl", "kickstart", target], dry_run=False)
         ok = p.returncode == 0
-        if not ok and not dry_run:
-            p = _run(["launchctl", "bootstrap", f"gui/{os.getuid()}", _plist_path(label)], dry_run=False)
-            p2 = _run(["launchctl", "kickstart", target], dry_run=False)
-            ok = p2.returncode == 0
-        results.append({"label": label, "ok": ok, "stderr": (p.stderr or "").strip()})
+    return {"label": label, "ok": ok, "stderr": (p.stderr or "").strip()}
+
+
+def restart_bridge(*, dry_run: bool = False) -> dict:
+    """Reload bridge only (safe to call from admin API while admin keeps serving)."""
+    action = _kickstart_label(BRIDGE_LABEL, dry_run=dry_run)
+    return {"ok": action["ok"], "actions": [action]}
+
+
+def start_stack(*, dry_run: bool = False) -> dict:
+    results = [
+        _kickstart_label(BRIDGE_LABEL, dry_run=dry_run),
+        _kickstart_label(ADMIN_LABEL, dry_run=dry_run),
+    ]
     return {"ok": all(r["ok"] for r in results), "actions": results}
 
 

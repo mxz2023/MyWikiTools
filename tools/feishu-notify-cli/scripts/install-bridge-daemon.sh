@@ -3,7 +3,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PYTHON="${PYTHON:-$(command -v python3)}"
+# launchd 不要用 pyenv shims，用真实解释器路径
+PYTHON="${PYTHON:-$(python3 -c 'import sys; print(sys.executable)' 2>/dev/null || command -v python3)}"
 WORKSPACE="${WORKSPACE:-$HOME/Code/MyWikiTools}"
 HOME_DIR="${HOME}"
 ADMIN_PORT="${ADMIN_PORT:-8787}"
@@ -84,10 +85,14 @@ text = text.replace("@EXTRA_ENV_PLIST@", extra)
 dst.write_text(text, encoding="utf-8")
 PY
   rm -f "$tmp"
-  launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-  launchctl bootstrap "gui/$(id -u)" "$dest"
-  launchctl enable "gui/$(id -u)/$label"
-  launchctl kickstart -k "gui/$(id -u)/$label" 2>/dev/null || launchctl start "$label" 2>/dev/null || true
+  local domain="gui/$(id -u)"
+  local target="$domain/$label"
+  launchctl bootout "$target" 2>/dev/null || true
+  if ! launchctl print "$target" &>/dev/null; then
+    launchctl bootstrap "$domain" "$dest"
+  fi
+  launchctl enable "$target" 2>/dev/null || true
+  launchctl kickstart -k "$target" 2>/dev/null || launchctl start "$label" 2>/dev/null || true
 }
 
 if ! "$PYTHON" -c "import feishu_notify" 2>/dev/null; then

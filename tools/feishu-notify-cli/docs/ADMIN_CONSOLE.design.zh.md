@@ -166,7 +166,7 @@ CLI 入口：`fnotify admin serve --host 127.0.0.1 --port 8787`
 | Method | Path | 说明 |
 |--------|------|------|
 | GET | `/api/v1/health` | 后管自身 ok |
-| GET | `/api/v1/bridge/status` | launchctl state, harness, workspace, pid 等 |
+| GET | `/api/v1/monitor/status` | launchctl state、harness、workspace、服务列表等 |
 | POST | `/api/v1/bridge/reload` | kickstart -k |
 | POST | `/api/v1/bridge/stop` | bootout（需 `confirm=true`） |
 | POST | `/api/v1/bridge/start` | bootstrap 或 kickstart |

@@ -13,3 +13,5 @@ xcuserdata/
 .env
 *.local.toml
 .worktrees/
+refer/
+workflow/state.json
