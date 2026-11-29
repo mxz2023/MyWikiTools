@@ -227,9 +227,17 @@ Codex 仍可用：`bridge.default_harness: codex`。同一私聊续 **Codex thre
 
 ```bash
 cd tools/feishu-notify-cli
-WORKSPACE=~/Code/MyWikiTools ./scripts/install-bridge-daemon.sh
+# 推荐（一条命令，Bridge + Web 后管一起装）：
+pip install -e ".[admin]"
+fnotify monitor install --workspace ~/Code/MyWikiTools
+fnotify monitor status          # 人读；Agent 用 fnotify monitor status --json-output
+fnotify monitor open
+
+# 等同脚本（一般不必手跑）：
+# WORKSPACE=~/Code/MyWikiTools ./scripts/install-bridge-daemon.sh
 tail -f ~/.config/fnotify/logs/bridge-daemon.log
-# 停止：launchctl bootout gui/$(id -u)/com.fnotify.bridge
+tail -f ~/.config/fnotify/logs/admin-daemon.log
+# 停止：launchctl bootout gui/$(id -u)/com.fnotify.bridge; launchctl bootout gui/$(id -u)/com.fnotify.admin
 ```
 
 **改代码后自动加载最新版**：launchd **不会**在保存 `.py` 时自动重启；`KeepAlive` 只在进程崩溃时拉起。开发时可在另一个终端开着监视脚本（有防抖，约 1.5s 后执行 `kickstart -k`）：

@@ -16,10 +16,13 @@ Outbound / 出站:
   agent.progress + context.run_id → M2: first send, then patch same card
   FNP 信封 → 场景模板 → Bot 私聊卡片或文本；进展场景同 run_id 单卡 M2 更新
 
-Inbound / 入站（辅助）:
-  fnotify bridge --harness cursor --log     # listen + dispatch to Agent CLI / 监听并派发 Agent
-  fnotify listen --dispatch --harness codex # same / 同上
-  fnotify listen --log                    # lark-cli event consume wrapper / 长连接监听
+Inbound / 入站（推荐）:
+  fnotify monitor install                 # launchd: 飞书 Bridge + Web 后管 一起安装自启
+  fnotify monitor status                  # 运行状态与 hints（加 --json-output 给 Agent）
+  fnotify monitor open                    # 打开 http://127.0.0.1:8787/admin/
+  fnotify monitor logs -n 50              # 最近 bridge/admin 日志
+  fnotify bridge --harness cursor --log   # 前台调试（非 daemon）
+  fnotify listen --dispatch               # 同上，可指定 harness
   Requires Feishu console: long connection + im.message.receive_v1
   需飞书后台长连接并订阅 im.message.receive_v1
 
@@ -110,6 +113,34 @@ CMD_LISTEN = "Feishu long connection via lark-cli event consume / 长连接入�
 CMD_BRIDGE = (
     "Listen on Bot DM and run Agent CLI (cursor, codex, …) / 监听私聊并调用 Agent CLI"
 )
+CMD_MONITOR = (
+    "Feishu monitor stack: bridge daemon + admin web / 飞书监控栈：Bridge 常驻 + Web 后管"
+)
+CMD_MONITOR_STATUS = "Bridge + admin launchd status and next-step hints / 状态与操作建议"
+CMD_MONITOR_INSTALL = (
+    "Install launchd agents (bridge + admin together) / 安装常驻（Bridge 与后管同时）"
+)
+CMD_MONITOR_START = "kickstart bridge + admin / 启动监控栈"
+CMD_MONITOR_STOP = "bootout bridge + admin / 停止监控栈"
+CMD_MONITOR_RESTART = "kickstart -k bridge + admin / 重启监控栈"
+CMD_MONITOR_OPEN = "Open admin URL in browser (macOS) / 浏览器打开后管"
+CMD_MONITOR_LOGS = "Tail recent bridge or admin log lines / 查看最近日志"
+OPT_MONITOR_ADMIN_PORT = "Admin HTTP port for plist (default 8787) / 后管端口"
+OPT_MONITOR_SERVICE = "Log source: bridge | admin / 日志来源"
+OPT_MONITOR_LOG_LINES = "Number of tail lines / 尾部行数"
+DOC_MONITOR = """
+One entrypoint for local Feishu monitoring: install once, then status/start/stop.
+
+本机飞书监控统一入口：装一次，日常用 status / restart / logs。
+
+Typical / 常用:
+  pip install -e '.[admin]'
+  fnotify monitor install --workspace ~/Code/MyWikiTools
+  fnotify monitor status --json-output
+
+AI: always use --json-output on status/install for structured hints[] and services[].
+AI：status、install 建议带 --json-output，解析 hints 与 services。
+""".strip()
 CMD_SCENES = "Builtin scene catalog (templates in package) / 内置场景目录"
 CMD_CONFIG = "Local ~/.config/fnotify/ settings / 本地配置"
 CMD_RUN = "M2 run_id ↔ message_id bindings / M2 进展卡绑定"
