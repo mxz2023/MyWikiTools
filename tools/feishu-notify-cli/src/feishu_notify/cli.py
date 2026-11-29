@@ -44,7 +44,10 @@ from feishu_notify.bridge.state import (
     is_dispatched,
     is_in_flight,
 )
+from feishu_notify.bridge.inbound_policy import inbound_read_only
 from feishu_notify.harnesses.codex import clear_thread, get_thread_id, list_sessions, session_key
+from feishu_notify.harnesses.cursor.cli_permissions import ensure_workspace_cli_permissions
+from feishu_notify.harnesses.cursor.turn import cursor_options
 from feishu_notify.fnp import validate_payload_for_scene
 from feishu_notify.config import load_config as _load_config
 from feishu_notify.redact import redact_payload
@@ -205,6 +208,10 @@ def _invoke_listen(
     use_notify = notify_enabled(cfg, dispatch and not no_notify)
 
     on_event = None
+    if dispatch and harness_name == "cursor" and inbound_read_only(cfg):
+        copts = cursor_options(cfg)
+        if copts.get("sync_cli_permissions", True):
+            ensure_workspace_cli_permissions(ws)
     if dispatch and not dry_run and not dispatch_dry_run:
         clear_all_in_flight()
     if dispatch and not dry_run and catch_up and not dispatch_dry_run:
@@ -235,10 +242,11 @@ def _invoke_listen(
                     return
             preview = str(event.get("content") or event.get("action_value") or "")[:80]
             print(f"[bridge] 派发中… {preview!r}", file=sys.stderr, flush=True)
-            if harness_name == "codex":
+            if harness_name in ("codex", "cursor"):
+                label = "Cursor" if harness_name == "cursor" else "Codex"
                 print(
-                    "[bridge] Codex 运行中（通常 1–3 分钟），进度卡标题为「已收到 …」；"
-                    "结论在同一张卡底部更新，不另发文本",
+                    f"[bridge] {label} 运行中，进度卡标题为「已收到 …」；"
+                    "结论在同一张卡底部更新，不另发纯文本 ack",
                     file=sys.stderr,
                     flush=True,
                 )

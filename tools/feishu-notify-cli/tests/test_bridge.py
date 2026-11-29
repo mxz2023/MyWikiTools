@@ -13,7 +13,7 @@ def test_event_to_prompt_text():
 
 
 def test_build_harness_cursor():
-    cfg = {"bridge": {"workspace": "/tmp"}}
+    cfg = {"bridge": {"workspace": "/tmp", "read_only": False}}
     cmd = build_harness_argv(
         "cursor",
         prompt="do x",
@@ -25,10 +25,11 @@ def test_build_harness_cursor():
     assert "agent" in cmd
     assert cmd[-1] == "do x"
     assert "--workspace" in cmd
+    assert "--output-format" in cmd
 
 
 def test_build_harness_codex(tmp_path):
-    cfg = {"bridge": {"codex": {"approve_for_me": True}}}
+    cfg = {"bridge": {"read_only": False, "codex": {"approve_for_me": True}}}
     cmd = build_harness_argv(
         "codex",
         prompt="fix tests",
@@ -46,6 +47,7 @@ def test_build_harness_codex(tmp_path):
 def test_custom_harness_from_config():
     cfg = {
         "bridge": {
+            "read_only": False,
             "harnesses": {
                 "deepseek": {"argv": ["fake-deepseek", "run", "{prompt}"]},
             },
@@ -62,7 +64,9 @@ def test_custom_harness_from_config():
     assert cmd == ["fake-deepseek", "run", "ping"]
 
 
-def test_dispatch_dry_run():
+def test_dispatch_dry_run(tmp_path):
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text("bridge:\n  read_only: false\n", encoding="utf-8")
     result = run_dispatch(
         "im.message.receive_v1",
         {"content": "hi", "message_id": "om_x"},
@@ -71,6 +75,7 @@ def test_dispatch_dry_run():
         timeout_sec=30,
         notify=False,
         dry_run=True,
+        config_path=cfg_path,
     )
     assert result.ok
     assert result.cmd[0] == "sh"
