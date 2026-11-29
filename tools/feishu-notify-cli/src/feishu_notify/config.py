@@ -26,6 +26,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "redact_patterns": [],
     "bridge": {
         "default_harness": "cursor",
+        "read_only": True,
         "workspace": "",
         "agent_timeout_sec": 3600,
         "notify": True,
@@ -48,6 +49,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "executable": "",
             "output_format": "stream-json",
             "stream_partial_output": False,
+            "trust_workspace": True,
+            "sync_cli_permissions": True,
             "model": "",
             "mode": "",
             "session_label": "Feishu Bot",

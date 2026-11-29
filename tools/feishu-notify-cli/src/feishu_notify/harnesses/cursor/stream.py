@@ -35,7 +35,12 @@ def describe_cursor_event(obj: dict[str, Any]) -> str | None:
                         continue
                     text = part.get("text")
                     if isinstance(text, str) and text.strip():
-                        return f"💬 {_short(text.strip(), 100)}"
+                        flat = " ".join(text.split())
+                        # Progress list is single-line bullets; inlined "##" is not rendered
+                        # as Feishu markdown headers — only show generic step text.
+                        if "##" in flat or len(flat) > 120:
+                            return "✍️ 正在写回复…"
+                        return f"💬 {_short(text.strip(), 80)}"
         return None
 
     if etype == "tool_call" and subtype == "started":

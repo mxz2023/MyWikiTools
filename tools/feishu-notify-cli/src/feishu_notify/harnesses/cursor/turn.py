@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from feishu_notify.bridge.inbound_policy import cursor_mode_when_read_only, inbound_read_only
 from feishu_notify.harnesses.cursor.sessions import get_session_id, put_session_id, session_key
 
 
@@ -48,10 +49,20 @@ def build_cursor_argv(
         exe,
         "agent",
         "--print",
-        "--force",
         "--workspace",
         str(workspace),
     ]
+    read_only = inbound_read_only(cfg)
+    if read_only:
+        cmd.extend(["--mode", cursor_mode_when_read_only(cfg)])
+        # Headless bridge cannot answer trust prompt; --trust != --force (still ask/plan)
+        if opts.get("trust_workspace", True):
+            cmd.append("--trust")
+    else:
+        cmd.append("--force")
+        mode = opts.get("mode")
+        if isinstance(mode, str) and mode.strip():
+            cmd.extend(["--mode", mode.strip()])
     fmt = str(opts.get("output_format") or "stream-json").strip() or "stream-json"
     cmd.extend(["--output-format", fmt])
     if opts.get("stream_partial_output"):
@@ -59,9 +70,6 @@ def build_cursor_argv(
     model = opts.get("model")
     if isinstance(model, str) and model.strip():
         cmd.extend(["--model", model.strip()])
-    mode = opts.get("mode")
-    if isinstance(mode, str) and mode.strip():
-        cmd.extend(["--mode", mode.strip()])
     if session_id:
         cmd.extend(["--resume", session_id])
     cmd.append(prompt)

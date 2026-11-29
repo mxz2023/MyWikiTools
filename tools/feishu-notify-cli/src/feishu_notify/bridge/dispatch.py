@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from feishu_notify.bridge.inbound_policy import inbound_read_only
 from feishu_notify.bridge.progress import FeishuCodexProgress, agent_live_progress_enabled
 from feishu_notify.bridge.state import clear_in_flight, mark_dispatched, mark_in_flight
 from feishu_notify.card_safe import card_safe_summary
@@ -127,6 +128,11 @@ def build_harness_argv(
     b = bridge_config(cfg)
     harnesses = b.get("harnesses") if isinstance(b.get("harnesses"), dict) else {}
     custom = harnesses.get(harness)
+
+    if inbound_read_only(cfg) and (harness == "shell" or custom):
+        raise ValueError(
+            "bridge.read_only is true: only cursor|codex harness allowed for Feishu inbound"
+        )
 
     if harness == "cursor":
         return build_cursor_argv(

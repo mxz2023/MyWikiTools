@@ -10,6 +10,12 @@ def test_cursor_init_event():
     assert desc and "gpt-5" in desc
 
 
+def test_assistant_with_headers_not_inlined():
+    line = '{"type":"assistant","message":{"content":[{"type":"text","text":"hi\\n\\n## 结论\\nok"}]}}'
+    desc = describe_cursor_event(__import__("json").loads(line))
+    assert desc == "✍️ 正在写回复…"
+
+
 def test_cursor_result_parser():
     feed = CursorActivityFeed()
     feed.consume_jsonl(

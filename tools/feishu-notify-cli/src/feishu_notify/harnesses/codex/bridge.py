@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from feishu_notify.bridge.inbound_policy import inbound_read_only
 from feishu_notify.harnesses.codex.sessions import get_thread_id, put_thread_id, session_key
 
 
@@ -70,6 +71,7 @@ def _append_codex_flags(
     cmd: list[str],
     opts: dict[str, Any],
     *,
+    cfg: dict[str, Any],
     last_msg: Path,
     workspace: Path | None,
     resume: bool = False,
@@ -78,7 +80,10 @@ def _append_codex_flags(
         cmd.extend(["-C", str(workspace)])
     if opts.get("skip_git_repo_check", True):
         cmd.append("--skip-git-repo-check")
-    if resume:
+    read_only = inbound_read_only(cfg)
+    if read_only:
+        cmd.extend(["-s", "read-only"])
+    elif resume:
         if opts.get("approve_for_me", True):
             cmd.extend(["-c", "approval_policy=never"])
         elif opts.get("dangerously_bypass", False):
@@ -116,11 +121,15 @@ def build_codex_argv(
     if thread_id:
         # resume 子命令无 -C；工作区沿用原 thread
         cmd = [exe, "exec", "resume"]
-        _append_codex_flags(cmd, opts, last_msg=last_msg, workspace=None, resume=True)
+        _append_codex_flags(
+            cmd, opts, cfg=cfg, last_msg=last_msg, workspace=None, resume=True
+        )
         cmd.extend([thread_id, prompt])
     else:
         cmd = [exe, "exec"]
-        _append_codex_flags(cmd, opts, last_msg=last_msg, workspace=workspace, resume=False)
+        _append_codex_flags(
+            cmd, opts, cfg=cfg, last_msg=last_msg, workspace=workspace, resume=False
+        )
         cmd.append(prompt)
     return cmd
 
