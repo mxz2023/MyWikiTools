@@ -11,6 +11,7 @@ from feishu_notify.harnesses.codex.sessions import (
     get_thread_id,
     put_thread_id,
     session_key,
+    thread_id_for_policy,
 )
 
 
@@ -60,3 +61,39 @@ def test_build_codex_resume_argv(tmp_path: Path):
     assert "-o" in cmd
     assert "-C" not in cmd
     assert cmd.index("resume") < cmd.index("01a-old") < cmd.index("next")
+
+
+def test_build_codex_resume_read_only_no_sandbox_override(tmp_path: Path):
+    cfg = {
+        "bridge": {
+            "read_only": True,
+            "codex": {"skip_git_repo_check": True},
+        }
+    }
+    last = tmp_path / "out.txt"
+    cmd = build_codex_argv(
+        prompt="午饭",
+        workspace=Path("/w"),
+        thread_id="01a-old",
+        cfg=cfg,
+        last_msg=last,
+    )
+    assert "resume" in cmd
+    assert "-s" not in cmd
+    assert "sandbox" not in " ".join(cmd)
+
+
+def test_thread_id_for_policy_legacy_requires_new_session(tmp_path: Path):
+    store = tmp_path / "codex_sessions.json"
+    key = session_key("oc_test")
+    put_thread_id(key, "01a-old", store_path=store)
+    assert thread_id_for_policy(key, inbound_read_only=True, store_path=store) is None
+    assert thread_id_for_policy(key, inbound_read_only=False, store_path=store) is None
+
+
+def test_thread_id_for_policy_matches_stored(tmp_path: Path):
+    store = tmp_path / "codex_sessions.json"
+    key = session_key("oc_test")
+    put_thread_id(key, "01a-old", inbound_read_only=True, store_path=store)
+    assert thread_id_for_policy(key, inbound_read_only=True, store_path=store) == "01a-old"
+    assert thread_id_for_policy(key, inbound_read_only=False, store_path=store) is None

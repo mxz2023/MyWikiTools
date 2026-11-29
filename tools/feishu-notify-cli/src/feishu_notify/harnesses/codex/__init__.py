@@ -10,6 +10,7 @@ from feishu_notify.harnesses.codex.bridge import (
 from feishu_notify.harnesses.codex.sessions import (
     clear_thread,
     get_thread_id,
+    thread_id_for_policy,
     list_sessions,
     put_thread_id,
     session_key,
@@ -24,6 +25,7 @@ __all__ = [
     "codex_options",
     "describe_codex_event",
     "get_thread_id",
+    "thread_id_for_policy",
     "list_sessions",
     "put_thread_id",
     "resolve_codex_executable",

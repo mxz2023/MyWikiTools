@@ -65,10 +65,14 @@ scenes_app = typer.Typer(help=ht.CMD_SCENES)
 config_app = typer.Typer(help=ht.CMD_CONFIG)
 run_app = typer.Typer(help=ht.CMD_RUN)
 codex_app = typer.Typer(help="Codex session bindings for Feishu bridge / Feishu↔Codex 会话绑定")
+admin_app = typer.Typer(help="Local web console for bridge monitor / 本机 Web 后管")
+monitor_app = typer.Typer(help=ht.CMD_MONITOR, epilog=ht.DOC_MONITOR)
 app.add_typer(scenes_app, name="scenes")
 app.add_typer(config_app, name="config")
 app.add_typer(run_app, name="run")
 app.add_typer(codex_app, name="codex")
+app.add_typer(admin_app, name="admin")
+app.add_typer(monitor_app, name="monitor")
 
 
 @app.callback()
@@ -662,6 +666,156 @@ def bridge(
 
 
 bridge.__doc__ = f"{ht.CMD_BRIDGE}\n\n{ht.DOC_BRIDGE}"
+
+
+@monitor_app.command("status", help=ht.CMD_MONITOR_STATUS)
+def monitor_status(json_output: bool = OPT_JSON) -> None:
+    from feishu_notify.monitor.launchd import format_status_human, stack_report
+
+    report = stack_report()
+    if json_output:
+        _emit(report, json_output=True)
+        return
+    typer.echo(format_status_human(report))
+    if not report.get("ok"):
+        raise typer.Exit(EXIT_CONFIG)
+
+
+@monitor_app.command("install", help=ht.CMD_MONITOR_INSTALL)
+def monitor_install(
+    workspace: Optional[Path] = typer.Option(None, "--workspace", help=ht.OPT_WORKSPACE),
+    admin_port: Optional[int] = typer.Option(None, "--admin-port", help=ht.OPT_MONITOR_ADMIN_PORT),
+    dry_run: bool = typer.Option(False, "--dry-run", help=ht.OPT_DRY_RUN),
+    json_output: bool = OPT_JSON,
+) -> None:
+    from feishu_notify.monitor.launchd import install_stack, stack_report
+
+    try:
+        body = install_stack(workspace=workspace, admin_port=admin_port, dry_run=dry_run)
+    except FileNotFoundError as exc:
+        _fail(str(exc), EXIT_CONFIG)
+    body["hints"] = [
+        "已注册 launchd：飞书 Bridge + Web 后管将一起自启",
+        "查看状态：fnotify monitor status",
+        "浏览器：fnotify monitor open",
+    ]
+    body["next_status"] = stack_report()
+    if json_output:
+        _emit(body, json_output=True)
+        return
+    if body.get("stdout"):
+        typer.echo(body["stdout"])
+    if not body.get("ok"):
+        typer.echo(body.get("stderr") or "install failed", err=True)
+        raise typer.Exit(EXIT_CONFIG)
+    typer.echo("完成。运行 fnotify monitor status 查看 Bridge 与 Admin 是否在跑。")
+
+
+@monitor_app.command("start", help=ht.CMD_MONITOR_START)
+def monitor_start(
+    dry_run: bool = typer.Option(False, "--dry-run", help=ht.OPT_DRY_RUN),
+    json_output: bool = OPT_JSON,
+) -> None:
+    from feishu_notify.monitor.launchd import start_stack
+
+    body = start_stack(dry_run=dry_run)
+    body["hint"] = "已尝试 kickstart bridge + admin；用 fnotify monitor status 确认"
+    _emit(body, json_output=json_output)
+    if not body.get("ok"):
+        raise typer.Exit(EXIT_CONFIG)
+
+
+@monitor_app.command("stop", help=ht.CMD_MONITOR_STOP)
+def monitor_stop(
+    dry_run: bool = typer.Option(False, "--dry-run", help=ht.OPT_DRY_RUN),
+    json_output: bool = OPT_JSON,
+) -> None:
+    from feishu_notify.monitor.launchd import stop_stack
+
+    body = stop_stack(dry_run=dry_run)
+    body["hint"] = "已 stop bridge + admin；再开用 fnotify monitor start"
+    _emit(body, json_output=json_output)
+
+
+@monitor_app.command("restart", help=ht.CMD_MONITOR_RESTART)
+def monitor_restart(
+    dry_run: bool = typer.Option(False, "--dry-run", help=ht.OPT_DRY_RUN),
+    json_output: bool = OPT_JSON,
+) -> None:
+    from feishu_notify.monitor.launchd import restart_stack
+
+    body = restart_stack(dry_run=dry_run)
+    body["hint"] = "已 restart bridge + admin"
+    _emit(body, json_output=json_output)
+    if not body.get("ok"):
+        raise typer.Exit(EXIT_CONFIG)
+
+
+@monitor_app.command("open", help=ht.CMD_MONITOR_OPEN)
+def monitor_open(json_output: bool = OPT_JSON) -> None:
+    import subprocess
+
+    from feishu_notify.monitor.launchd import admin_url, stack_report
+
+    report = stack_report()
+    admin_svc = next((s for s in report.get("services") or [] if s.get("id") == "admin"), None)
+    url = (admin_svc or {}).get("url") or admin_url()
+    body = {"ok": True, "url": url}
+    if json_output:
+        _emit(body, json_output=True)
+        return
+    subprocess.run(["open", url], check=False)
+    typer.echo(url)
+
+
+@monitor_app.command("logs", help=ht.CMD_MONITOR_LOGS)
+def monitor_logs(
+    service: str = typer.Option("bridge", "--service", help=ht.OPT_MONITOR_SERVICE),
+    lines: int = typer.Option(40, "--lines", "-n", help=ht.OPT_MONITOR_LOG_LINES),
+    json_output: bool = OPT_JSON,
+) -> None:
+    from feishu_notify.monitor.launchd import tail_log
+
+    if service not in ("bridge", "admin"):
+        _fail("--service 仅 bridge 或 admin", EXIT_VALIDATION)
+    body = tail_log(service=service, lines=lines)
+    if json_output:
+        _emit(body, json_output=True)
+        return
+    if not body.get("ok"):
+        typer.echo(body.get("hint") or "no log", err=True)
+        raise typer.Exit(EXIT_CONFIG)
+    typer.echo(f"# {body['path']}")
+    for line in body.get("lines") or []:
+        typer.echo(line)
+
+
+@monitor_app.callback(invoke_without_command=True)
+def monitor_group(
+    ctx: typer.Context,
+    json_output: bool = OPT_JSON,
+) -> None:
+    if ctx.invoked_subcommand is None:
+        from feishu_notify.monitor.launchd import format_status_human, stack_report
+
+        report = stack_report()
+        if json_output:
+            _emit(report, json_output=True)
+        else:
+            typer.echo(format_status_human(report))
+            typer.echo("")
+            typer.echo("子命令：install | start | stop | restart | status | open | logs")
+            typer.echo("帮助：fnotify monitor --help")
+
+
+@admin_app.command("serve", help="Run admin HTTP server (API + /admin UI) / 启动 Web 后管")
+def admin_serve(
+    host: Optional[str] = typer.Option(None, "--host", help="Bind host，默认 config bridge.admin.host"),
+    port: Optional[int] = typer.Option(None, "--port", help="Bind port，默认 8787"),
+) -> None:
+    from feishu_notify.admin.serve import run_admin_server
+
+    run_admin_server(host=host, port=port)
 
 
 @codex_app.command("sessions", help="List Feishu chat_id → Codex thread_id / 列出会话绑定")

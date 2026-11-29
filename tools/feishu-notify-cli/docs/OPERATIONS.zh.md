@@ -219,15 +219,25 @@ bridge:
 
 Codex 仍可用：`bridge.default_harness: codex`。同一私聊续 **Codex thread**（`codex exec resume <thread_id>`）。
 
+**只读与续聊**：Codex 的沙箱（`-s read-only`）只在 **新开** `codex exec` 时生效；`exec resume` **不能**再改沙箱。Bridge 会在 `codex_sessions.json` 记录 `inbound_read_only`；若与当前配置不一致，或旧绑定无该字段，则自动 **开新 thread**（带正确 `-s`），不再 `resume`，避免黄字 `sandbox is ignored`。手动重置：`fnotify codex reset`。
+
 关闭 Codex 实时进度：`bridge.codex.live_progress: false`。
 
 **后台常驻（推荐）**：用 macOS `launchd` 托管，进程崩溃会自动拉起，且**不依赖 Cursor/终端会话**（在 Agent 里 `nohup` 起的 bridge 常会随会话结束被杀掉）：
 
 ```bash
 cd tools/feishu-notify-cli
-WORKSPACE=~/Code/MyWikiTools ./scripts/install-bridge-daemon.sh
+# 推荐（一条命令，Bridge + Web 后管一起装）：
+pip install -e ".[admin]"
+fnotify monitor install --workspace ~/Code/MyWikiTools
+fnotify monitor status          # 人读；Agent 用 fnotify monitor status --json-output
+fnotify monitor open
+
+# 等同脚本（一般不必手跑）：
+# WORKSPACE=~/Code/MyWikiTools ./scripts/install-bridge-daemon.sh
 tail -f ~/.config/fnotify/logs/bridge-daemon.log
-# 停止：launchctl bootout gui/$(id -u)/com.fnotify.bridge
+tail -f ~/.config/fnotify/logs/admin-daemon.log
+# 停止：launchctl bootout gui/$(id -u)/com.fnotify.bridge; launchctl bootout gui/$(id -u)/com.fnotify.admin
 ```
 
 **改代码后自动加载最新版**：launchd **不会**在保存 `.py` 时自动重启；`KeepAlive` 只在进程崩溃时拉起。开发时可在另一个终端开着监视脚本（有防抖，约 1.5s 后执行 `kickstart -k`）：

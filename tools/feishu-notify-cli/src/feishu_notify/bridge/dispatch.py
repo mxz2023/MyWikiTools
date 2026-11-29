@@ -13,7 +13,12 @@ from feishu_notify.bridge.inbound_policy import inbound_read_only
 from feishu_notify.bridge.progress import FeishuCodexProgress, agent_live_progress_enabled
 from feishu_notify.bridge.state import clear_in_flight, mark_dispatched, mark_in_flight
 from feishu_notify.card_safe import card_safe_summary
-from feishu_notify.harnesses.codex import build_codex_argv, get_thread_id, run_codex_turn, session_key
+from feishu_notify.harnesses.codex import (
+    build_codex_argv,
+    run_codex_turn,
+    session_key,
+    thread_id_for_policy,
+)
 from feishu_notify.harnesses.cursor import build_cursor_argv, run_cursor_turn
 from feishu_notify.config import load_config
 from feishu_notify.pipeline import process_send
@@ -147,7 +152,10 @@ def build_harness_argv(
         return build_codex_argv(
             prompt=prompt,
             workspace=workspace,
-            thread_id=get_thread_id(session_key(ctx.get("chat_id"))),
+            thread_id=thread_id_for_policy(
+                session_key(ctx.get("chat_id")),
+                inbound_read_only=inbound_read_only(cfg),
+            ),
             cfg=cfg,
             last_msg=dummy,
         )

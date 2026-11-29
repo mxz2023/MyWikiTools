@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
+# Installs launchd agents: Feishu bridge (monitor) + admin web console (co-start).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-PYTHON="${PYTHON:-$(command -v python3)}"
+# launchd 不要用 pyenv shims，用真实解释器路径
+PYTHON="${PYTHON:-$(python3 -c 'import sys; print(sys.executable)' 2>/dev/null || command -v python3)}"
 WORKSPACE="${WORKSPACE:-$HOME/Code/MyWikiTools}"
 HOME_DIR="${HOME}"
-LABEL="com.fnotify.bridge"
+ADMIN_PORT="${ADMIN_PORT:-8787}"
+BRIDGE_LABEL="com.fnotify.bridge"
+ADMIN_LABEL="com.fnotify.admin"
 AGENTS_DIR="$HOME_DIR/Library/LaunchAgents"
-PLIST="$AGENTS_DIR/$LABEL.plist"
-TEMPLATE="$REPO_ROOT/scripts/com.fnotify.bridge.plist.template"
+BRIDGE_PLIST="$AGENTS_DIR/$BRIDGE_LABEL.plist"
+ADMIN_PLIST="$AGENTS_DIR/$ADMIN_LABEL.plist"
+BRIDGE_TEMPLATE="$REPO_ROOT/scripts/com.fnotify.bridge.plist.template"
+ADMIN_TEMPLATE="$REPO_ROOT/scripts/com.fnotify.admin.plist.template"
 ENV_FILE="$HOME_DIR/.config/fnotify/bridge.env"
 EXAMPLE="$HOME_DIR/.config/fnotify/bridge.env.example"
 
@@ -56,14 +62,20 @@ if [[ -f "$ENV_FILE" ]]; then
   done <"$ENV_FILE"
 fi
 
-TMP_PLIST="$(mktemp)"
-sed \
-  -e "s|@PYTHON@|$PYTHON|g" \
-  -e "s|@WORKSPACE@|$WORKSPACE|g" \
-  -e "s|@PYTHONPATH@|$REPO_ROOT/src|g" \
-  -e "s|@HOME@|$HOME_DIR|g" \
-  "$TEMPLATE" >"$TMP_PLIST"
-python3 - "$TMP_PLIST" "$PLIST" "$EXTRA_ENV_PLIST" <<'PY'
+install_plist() {
+  local template="$1"
+  local dest="$2"
+  local label="$3"
+  local tmp
+  tmp="$(mktemp)"
+  sed \
+    -e "s|@PYTHON@|$PYTHON|g" \
+    -e "s|@WORKSPACE@|$WORKSPACE|g" \
+    -e "s|@PYTHONPATH@|$REPO_ROOT/src|g" \
+    -e "s|@HOME@|$HOME_DIR|g" \
+    -e "s|@ADMIN_PORT@|$ADMIN_PORT|g" \
+    "$template" >"$tmp"
+  python3 - "$tmp" "$dest" "$EXTRA_ENV_PLIST" <<'PY'
 import sys
 from pathlib import Path
 
@@ -72,15 +84,30 @@ text = src.read_text(encoding="utf-8")
 text = text.replace("@EXTRA_ENV_PLIST@", extra)
 dst.write_text(text, encoding="utf-8")
 PY
-rm -f "$TMP_PLIST"
+  rm -f "$tmp"
+  local domain="gui/$(id -u)"
+  local target="$domain/$label"
+  launchctl bootout "$target" 2>/dev/null || true
+  if ! launchctl print "$target" &>/dev/null; then
+    launchctl bootstrap "$domain" "$dest"
+  fi
+  launchctl enable "$target" 2>/dev/null || true
+  launchctl kickstart -k "$target" 2>/dev/null || launchctl start "$label" 2>/dev/null || true
+}
 
-launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-launchctl bootstrap "gui/$(id -u)" "$PLIST"
-launchctl enable "gui/$(id -u)/$LABEL"
-launchctl kickstart -k "gui/$(id -u)/$LABEL" 2>/dev/null || launchctl start "$LABEL" 2>/dev/null || true
+if ! "$PYTHON" -c "import feishu_notify" 2>/dev/null; then
+  echo "提示：请先 pip install -e '$REPO_ROOT[admin]'（admin 与 bridge 同机 Python 包）" >&2
+fi
 
-echo "Installed $PLIST (KeepAlive). Logs: ~/.config/fnotify/logs/bridge-daemon.log"
-echo "Proxy env: ${ENV_FILE} (edit + kickstart to apply)"
+install_plist "$BRIDGE_TEMPLATE" "$BRIDGE_PLIST" "$BRIDGE_LABEL"
+install_plist "$ADMIN_TEMPLATE" "$ADMIN_PLIST" "$ADMIN_LABEL"
+
+echo "Installed monitor stack:"
+echo "  Bridge: $BRIDGE_PLIST (KeepAlive)"
+echo "  Admin:  $ADMIN_PLIST → http://127.0.0.1:${ADMIN_PORT}/admin/"
+echo "Logs: ~/.config/fnotify/logs/bridge-daemon.log"
+echo "      ~/.config/fnotify/logs/admin-daemon.log"
+echo "Proxy env: ${ENV_FILE} (edit + kickstart bridge to apply)"
 echo "Dev auto-reload (terminal): $REPO_ROOT/scripts/bridge-watch-reload.sh"
-echo "Dev auto-reload (login): $REPO_ROOT/scripts/install-bridge-watch.sh"
-echo "Stop: launchctl bootout gui/$(id -u)/com.fnotify.bridge"
+echo "Stop all: launchctl bootout gui/\$(id -u)/$BRIDGE_LABEL; launchctl bootout gui/\$(id -u)/$ADMIN_LABEL"
+echo "Restart:  launchctl kickstart -k gui/\$(id -u)/$BRIDGE_LABEL; launchctl kickstart -k gui/\$(id -u)/$ADMIN_LABEL"

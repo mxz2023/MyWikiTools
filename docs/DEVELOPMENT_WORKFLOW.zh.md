@@ -31,10 +31,11 @@ flowchart LR
 4. **你在 develop 环境做最后验证**（真实配置、daemon、联调等）。
 5. 全部满意后 **`develop` → `master`**，再按需打 tag / 安装发布。
 
-合并到 develop 后清理 worktree：
+合并到 develop 后：
 
 ```bash
-./scripts/worktree-finish.sh <slug>
+./scripts/worktree-finish.sh <slug>   # 卸 worktree、删已合入的 feature/tool/fix 分支
+git push origin develop                # 合并成功后把本地 develop 推到远端（必做）
 ```
 
 ## Worktree 约定

@@ -58,6 +58,11 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "progress_min_interval_sec": 2.5,
             "progress_max_lines": 12,
         },
+        "admin": {
+            "host": "127.0.0.1",
+            "port": 8787,
+            "token": "",
+        },
     },
 }
 
@@ -88,7 +93,7 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
             {
                 k: v
                 for k, v in data["bridge"].items()
-                if k not in ("harnesses", "codex", "cursor")
+                if k not in ("harnesses", "codex", "cursor", "admin")
             }
         )
         harnesses = dict(bridge.get("harnesses") or {})
@@ -108,6 +113,10 @@ def load_config(path: Path | None = None) -> dict[str, Any]:
         if isinstance(data["bridge"].get("cursor"), dict):
             cursor.update(data["bridge"]["cursor"])
         bridge["cursor"] = cursor
+        admin = dict(bridge.get("admin") or DEFAULT_CONFIG["bridge"].get("admin") or {})
+        if isinstance(data["bridge"].get("admin"), dict):
+            admin.update(data["bridge"]["admin"])
+        bridge["admin"] = admin
     merged["bridge"] = bridge
     routes = dict(DEFAULT_CONFIG["routes"])
     if isinstance(data.get("routes"), dict):
