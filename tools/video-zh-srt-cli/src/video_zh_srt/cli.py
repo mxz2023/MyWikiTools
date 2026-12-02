@@ -1,0 +1,126 @@
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+
+
+@dataclass
+class Cue:
+    start: float
+    end: float
+    english: str
+    chinese: str = ""
+
+
+def output_path(video: Path) -> Path:
+    return video.with_name(video.stem + ".zh.srt")
+
+
+def timestamp(seconds: float) -> str:
+    milliseconds = max(0, round(seconds * 1000))
+    hours, remaining = divmod(milliseconds, 3600000)
+    minutes, remaining = divmod(remaining, 60000)
+    seconds, milliseconds = divmod(remaining, 1000)
+    return f"{hours:02}:{minutes:02}:{seconds:02},{milliseconds:03}"
+
+
+def format_srt(cues: list[Cue]) -> str:
+    return "\n\n".join(
+        f"{number}\n{timestamp(cue.start)} --> {timestamp(cue.end)}\n{cue.chinese}"
+        for number, cue in enumerate(cues, 1)
+    ) + "\n"
+
+
+def parse_translation(content: str, expected: int) -> list[str]:
+    content = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", content.strip(), flags=re.I)
+    value = json.loads(content)
+    translations = value.get("translations")
+    if not isinstance(translations, list) or len(translations) != expected:
+        raise ValueError("翻译条目数量与英文字幕数量不一致")
+    if any(not isinstance(text, str) or not text.strip() for text in translations):
+        raise ValueError("翻译存在空白或非文本条目")
+    return [text.strip().replace("\n", " ") for text in translations]
+
+
+def translate_batch(lines: list[str], api_url: str, api_key: str, model: str) -> list[str]:
+    prompt = (
+        "把以下英语视频字幕逐条翻译成简体中文。保持顺序和条目数；简洁自然，适合屏幕阅读；"
+        "保留人名和数字的准确性。只返回 JSON 对象，格式为 "
+        '{"translations":["第一条","第二条"]}。\n'
+        + json.dumps(lines, ensure_ascii=False)
+    )
+    body = json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}],
+                       "temperature": 0}).encode()
+    request = urllib.request.Request(api_url, data=body, headers={
+        "Content-Type": "application/json", "Authorization": f"Bearer {api_key}"})
+    with urllib.request.urlopen(request, timeout=180) as response:
+        result = json.load(response)
+    return parse_translation(result["choices"][0]["message"]["content"], len(lines))
+
+
+def transcribe(video: Path, model_name: str, device: str) -> list[Cue]:
+    from faster_whisper import WhisperModel
+
+    with tempfile.TemporaryDirectory() as directory:
+        audio = Path(directory) / "audio.wav"
+        subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i",
+                        str(video), "-vn", "-ac", "1", "-ar", "16000", str(audio)], check=True)
+        model = WhisperModel(model_name, device=device, compute_type="auto")
+        segments, _ = model.transcribe(str(audio), language="en", vad_filter=True,
+                                       beam_size=5, condition_on_previous_text=False)
+        return [Cue(segment.start, segment.end, segment.text.strip()) for segment in segments
+                if segment.text.strip() and segment.end > segment.start]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="从英语视频生成同步的简体中文字幕 SRT")
+    parser.add_argument("video", type=Path)
+    parser.add_argument("-o", "--output", type=Path)
+    parser.add_argument("--whisper-model", default="medium", help="faster-whisper 模型，默认 medium")
+    parser.add_argument("--device", default="auto", help="cpu/cuda/auto，默认 auto")
+    parser.add_argument("--api-url", default=os.getenv("SUBTITLE_API_URL", "https://api.openai.com/v1/chat/completions"))
+    parser.add_argument("--api-model", default=os.getenv("SUBTITLE_API_MODEL"))
+    parser.add_argument("--batch-size", type=int, default=20)
+    parser.add_argument("--force", action="store_true")
+    args = parser.parse_args(argv)
+    destination = args.output or output_path(args.video)
+    if not args.video.is_file():
+        parser.error(f"视频不存在：{args.video}")
+    if destination.exists() and not args.force:
+        parser.error(f"输出已存在：{destination}；如需覆盖，使用 --force")
+    if not os.getenv("SUBTITLE_API_KEY") or not args.api_model:
+        parser.error("需要设置 SUBTITLE_API_KEY 和 SUBTITLE_API_MODEL（或传入 --api-model）")
+    if args.batch_size < 1:
+        parser.error("--batch-size 必须大于 0")
+    try:
+        cues = transcribe(args.video, args.whisper_model, args.device)
+        if not cues:
+            raise ValueError("未识别到英语语音")
+        for start in range(0, len(cues), args.batch_size):
+            batch = cues[start:start + args.batch_size]
+            translations = translate_batch([cue.english for cue in batch], args.api_url,
+                                           os.environ["SUBTITLE_API_KEY"], args.api_model)
+            for cue, chinese in zip(batch, translations):
+                cue.chinese = chinese
+            print(f"已翻译 {start + len(batch)}/{len(cues)} 条", file=sys.stderr)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=destination.parent,
+                                         suffix=".srt", delete=False) as temporary:
+            temporary.write(format_srt(cues))
+            temporary_path = Path(temporary.name)
+        temporary_path.replace(destination)
+        print(destination)
+        return 0
+    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, ImportError) as exc:
+        print(f"生成失败：{exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
