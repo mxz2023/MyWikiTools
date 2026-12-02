@@ -9,11 +9,11 @@ def test_output_path_keeps_video_stem(tmp_path):
     assert output_path(tmp_path / "偷情1.mp4") == tmp_path / "偷情1.srt"
 
 
-def test_srt_uses_original_times_and_chinese_text():
+def test_srt_uses_original_times_and_bilingual_text():
     cues = [Cue(1.235, 3.5, "Hello", "你好"), Cue(4, 5, "Bye", "再见")]
     assert format_srt(cues) == (
-        "1\n00:00:01,235 --> 00:00:03,500\n你好\n\n"
-        "2\n00:00:04,000 --> 00:00:05,000\n再见\n"
+        "1\n00:00:01,235 --> 00:00:03,500\n你好\nHello\n\n"
+        "2\n00:00:04,000 --> 00:00:05,000\n再见\nBye\n"
     )
 
 
@@ -82,3 +82,18 @@ def test_word_timing_splits_speech_across_long_pause():
     cues = segment_to_cues(segment, offset=100)
     assert [(c.start, c.end, c.english) for c in cues] == [
         (100, 100.9, "No,"), (130, 130.8, "you")]
+
+
+def test_default_window_includes_five_seconds_of_context():
+    import numpy as np
+
+    class Model:
+        sizes = []
+
+        def transcribe(self, audio, **kwargs):
+            self.sizes.append(len(audio))
+            return iter(()), None
+
+    model = Model()
+    transcribe_chunks(model, np.zeros(20 * 16000, dtype=np.float32), window_seconds=10)
+    assert model.sizes == [15 * 16000, 15 * 16000]

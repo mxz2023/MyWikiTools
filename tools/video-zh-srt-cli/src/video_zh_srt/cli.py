@@ -33,7 +33,7 @@ def timestamp(seconds: float) -> str:
 
 def format_srt(cues: list[Cue]) -> str:
     return "\n\n".join(
-        f"{number}\n{timestamp(cue.start)} --> {timestamp(cue.end)}\n{cue.chinese}"
+        f"{number}\n{timestamp(cue.start)} --> {timestamp(cue.end)}\n{cue.chinese}\n{cue.english}"
         for number, cue in enumerate(cues, 1)
     ) + "\n"
 
@@ -113,7 +113,7 @@ def segment_to_cues(segment, offset: float) -> list[Cue]:
 
 
 def transcribe_chunks(model, audio, window_seconds: int = 60,
-                      context_seconds: int = 2) -> list[Cue]:
+                      context_seconds: int = 5) -> list[Cue]:
     sample_rate = 16000
     duration = len(audio) / sample_rate
     cues = []
