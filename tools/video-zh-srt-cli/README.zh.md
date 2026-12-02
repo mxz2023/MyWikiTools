@@ -4,19 +4,17 @@
 
 ## 安装
 
-需要 Python 3.10+、`ffmpeg` 和可访问的 OpenAI 兼容 Chat Completions API。
+需要 Python 3.10+、`ffmpeg`。默认使用已登录的 Codex CLI 翻译，无需 API Key。
 
 ```bash
 brew install ffmpeg
 pipx install ./tools/video-zh-srt-cli
 ```
 
-首次运行会下载 faster-whisper 模型。设置翻译服务：
+首次运行会下载 faster-whisper 模型。先确认 Codex 登录：
 
 ```bash
-export SUBTITLE_API_KEY='你的密钥'
-export SUBTITLE_API_MODEL='服务提供的模型名'
-# 非 OpenAI 服务另设：export SUBTITLE_API_URL='https://服务地址/v1/chat/completions'
+codex login status
 ```
 
 运行：
@@ -25,8 +23,10 @@ export SUBTITLE_API_MODEL='服务提供的模型名'
 video-zh-srt '/Users/gemini/Downloads/偷情1.mp4'
 ```
 
+也可选用已登录的 Cursor CLI：`video-zh-srt --translator cursor 视频.mp4`。先运行 `agent status` 检查登录。只有选择 `--translator api` 时，才需要设置 `SUBTITLE_API_KEY` 和 `SUBTITLE_API_MODEL`；兼容服务还可设置 `SUBTITLE_API_URL`。
+
 默认输出 `/Users/gemini/Downloads/偷情1.zh.srt`。可用 `-o` 指定输出，`--force` 覆盖已有文件，`--whisper-model` 调整识别模型（默认 `medium`），`--device cpu` 强制 CPU。
 
-Codex 或 Cursor 可以在终端运行该命令并协助审校 SRT，但其订阅权限不会自动提供翻译 API 密钥。音频识别在本机运行；字幕文本会发送到配置的翻译 API，请按视频隐私要求选择服务。
+音频识别在本机运行；字幕文本会发送到所选 Codex、Cursor 或 API 服务，请按视频隐私要求选择。Codex 调用在临时目录以只读模式运行；Cursor 调用使用 Ask 模式。长视频会分批调用，可能消耗订阅额度。
 
 时间码来自英文语音识别结果；翻译只替换文本。建议在播放器中重点抽查开头、中段、结尾的同步，以及人名、数字和专有名词。工具不会自动保证逐句准确。

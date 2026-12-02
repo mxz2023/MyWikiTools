@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from video_zh_srt.cli import Cue, format_srt, output_path, parse_translation
+from video_zh_srt.cli import Cue, format_srt, output_path, parse_translation, translate_with_agent
 
 
 def test_output_path_keeps_video_stem(tmp_path):
@@ -24,3 +24,31 @@ def test_translation_rejects_missing_items():
 
 def test_translation_accepts_fenced_json():
     assert parse_translation('```json\n{"translations":["你好"]}\n```', 1) == ["你好"]
+
+
+def test_codex_translation_uses_read_only_and_result_file(tmp_path, monkeypatch):
+    calls = []
+
+    def fake_run(command, **kwargs):
+        calls.append((command, kwargs))
+        result_file = Path(command[command.index("--output-last-message") + 1])
+        result_file.write_text('{"translations":["你好"]}', encoding="utf-8")
+
+    monkeypatch.setattr("video_zh_srt.cli.subprocess.run", fake_run)
+    assert translate_with_agent(["Hello"], "codex", tmp_path) == ["你好"]
+    command, kwargs = calls[0]
+    assert command[:2] == ["codex", "exec"]
+    assert command[command.index("--sandbox") + 1] == "read-only"
+    assert kwargs["input"].find("Hello") >= 0
+
+
+def test_cursor_translation_reads_final_result(tmp_path, monkeypatch):
+    class Result:
+        stdout = '{"type":"result","result":"{\\"translations\\":[\\"你好\\"]}"}'
+
+    def fake_run(command, **kwargs):
+        assert "--mode=ask" in command
+        return Result()
+
+    monkeypatch.setattr("video_zh_srt.cli.subprocess.run", fake_run)
+    assert translate_with_agent(["Hello"], "cursor", tmp_path) == ["你好"]

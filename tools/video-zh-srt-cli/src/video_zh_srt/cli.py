@@ -2,6 +2,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -48,13 +49,42 @@ def parse_translation(content: str, expected: int) -> list[str]:
     return [text.strip().replace("\n", " ") for text in translations]
 
 
-def translate_batch(lines: list[str], api_url: str, api_key: str, model: str) -> list[str]:
-    prompt = (
+def translation_prompt(lines: list[str]) -> str:
+    return (
         "把以下英语视频字幕逐条翻译成简体中文。保持顺序和条目数；简洁自然，适合屏幕阅读；"
-        "保留人名和数字的准确性。只返回 JSON 对象，格式为 "
+        "保留人名和数字的准确性。不要运行工具或读取文件。只返回 JSON 对象，格式为 "
         '{"translations":["第一条","第二条"]}。\n'
         + json.dumps(lines, ensure_ascii=False)
     )
+
+
+def translate_with_agent(lines: list[str], agent: str, directory: Path) -> list[str]:
+    prompt = translation_prompt(lines)
+    if agent == "codex":
+        result_file = directory / "translation.json"
+        schema_file = directory / "schema.json"
+        schema_file.write_text(json.dumps({
+            "type": "object", "properties": {"translations": {
+                "type": "array", "items": {"type": "string"}}},
+            "required": ["translations"], "additionalProperties": False,
+        }), encoding="utf-8")
+        command = ["codex", "exec", "--ephemeral", "--skip-git-repo-check",
+                   "--sandbox", "read-only", "-C", str(directory),
+                   "--output-schema", str(schema_file), "--output-last-message", str(result_file), "-"]
+        subprocess.run(command, input=prompt, text=True, capture_output=True,
+                       check=True, timeout=600)
+        return parse_translation(result_file.read_text(encoding="utf-8"), len(lines))
+    if agent == "cursor":
+        command = ["agent", "-p", "--mode=ask", "--output-format", "json",
+                   "--workspace", str(directory), prompt]
+        result = subprocess.run(command, text=True, capture_output=True,
+                                check=True, timeout=600)
+        return parse_translation(json.loads(result.stdout)["result"], len(lines))
+    raise ValueError(f"不支持的翻译工具：{agent}")
+
+
+def translate_batch(lines: list[str], api_url: str, api_key: str, model: str) -> list[str]:
+    prompt = translation_prompt(lines)
     body = json.dumps({"model": model, "messages": [{"role": "user", "content": prompt}],
                        "temperature": 0}).encode()
     request = urllib.request.Request(api_url, data=body, headers={
@@ -84,6 +114,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-o", "--output", type=Path)
     parser.add_argument("--whisper-model", default="medium", help="faster-whisper 模型，默认 medium")
     parser.add_argument("--device", default="auto", help="cpu/cuda/auto，默认 auto")
+    parser.add_argument("--translator", choices=["codex", "cursor", "api"], default="codex",
+                        help="翻译工具，默认 codex；无需 API Key")
     parser.add_argument("--api-url", default=os.getenv("SUBTITLE_API_URL", "https://api.openai.com/v1/chat/completions"))
     parser.add_argument("--api-model", default=os.getenv("SUBTITLE_API_MODEL"))
     parser.add_argument("--batch-size", type=int, default=20)
@@ -94,8 +126,10 @@ def main(argv: list[str] | None = None) -> int:
         parser.error(f"视频不存在：{args.video}")
     if destination.exists() and not args.force:
         parser.error(f"输出已存在：{destination}；如需覆盖，使用 --force")
-    if not os.getenv("SUBTITLE_API_KEY") or not args.api_model:
+    if args.translator == "api" and (not os.getenv("SUBTITLE_API_KEY") or not args.api_model):
         parser.error("需要设置 SUBTITLE_API_KEY 和 SUBTITLE_API_MODEL（或传入 --api-model）")
+    if args.translator != "api" and not shutil.which("codex" if args.translator == "codex" else "agent"):
+        parser.error(f"找不到 {args.translator} 命令，请先安装并登录")
     if args.batch_size < 1:
         parser.error("--batch-size 必须大于 0")
     try:
@@ -104,8 +138,13 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("未识别到英语语音")
         for start in range(0, len(cues), args.batch_size):
             batch = cues[start:start + args.batch_size]
-            translations = translate_batch([cue.english for cue in batch], args.api_url,
-                                           os.environ["SUBTITLE_API_KEY"], args.api_model)
+            if args.translator == "api":
+                translations = translate_batch([cue.english for cue in batch], args.api_url,
+                                               os.environ["SUBTITLE_API_KEY"], args.api_model)
+            else:
+                with tempfile.TemporaryDirectory() as directory:
+                    translations = translate_with_agent([cue.english for cue in batch],
+                                                        args.translator, Path(directory))
             for cue, chinese in zip(batch, translations):
                 cue.chinese = chinese
             print(f"已翻译 {start + len(batch)}/{len(cues)} 条", file=sys.stderr)
@@ -117,7 +156,8 @@ def main(argv: list[str] | None = None) -> int:
         temporary_path.replace(destination)
         print(destination)
         return 0
-    except (OSError, subprocess.CalledProcessError, ValueError, KeyError, ImportError) as exc:
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired,
+            ValueError, KeyError, ImportError) as exc:
         print(f"生成失败：{exc}", file=sys.stderr)
         return 1
 
