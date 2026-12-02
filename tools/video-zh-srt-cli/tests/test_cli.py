@@ -6,7 +6,7 @@ from video_zh_srt.cli import Cue, format_srt, output_path, parse_translation, tr
 
 
 def test_output_path_keeps_video_stem(tmp_path):
-    assert output_path(tmp_path / "偷情1.mp4") == tmp_path / "偷情1.zh.srt"
+    assert output_path(tmp_path / "偷情1.mp4") == tmp_path / "偷情1.srt"
 
 
 def test_srt_uses_original_times_and_chinese_text():

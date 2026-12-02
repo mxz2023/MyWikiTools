@@ -20,7 +20,7 @@ class Cue:
 
 
 def output_path(video: Path) -> Path:
-    return video.with_name(video.stem + ".zh.srt")
+    return video.with_suffix(".srt")
 
 
 def timestamp(seconds: float) -> str:
@@ -95,14 +95,16 @@ def translate_batch(lines: list[str], api_url: str, api_key: str, model: str) ->
 
 
 def transcribe(video: Path, model_name: str, device: str) -> list[Cue]:
+    import numpy as np
     from faster_whisper import WhisperModel
 
     with tempfile.TemporaryDirectory() as directory:
-        audio = Path(directory) / "audio.wav"
+        audio = Path(directory) / "audio.f32le"
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i",
-                        str(video), "-vn", "-ac", "1", "-ar", "16000", str(audio)], check=True)
+                        str(video), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le",
+                        str(audio)], check=True)
         model = WhisperModel(model_name, device=device, compute_type="auto")
-        segments, _ = model.transcribe(str(audio), language="en", vad_filter=True,
+        segments, _ = model.transcribe(np.fromfile(audio, dtype=np.float32), language="en", vad_filter=True,
                                        beam_size=5, condition_on_previous_text=False)
         return [Cue(segment.start, segment.end, segment.text.strip()) for segment in segments
                 if segment.text.strip() and segment.end > segment.start]
