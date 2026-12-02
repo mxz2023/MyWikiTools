@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from video_zh_srt.cli import Cue, format_srt, output_path, parse_translation, translate_with_agent, transcribe_chunks
+from video_zh_srt.cli import Cue, format_srt, output_path, parse_translation, translate_with_agent, transcribe_chunks, segment_to_cues
 
 
 def test_output_path_keeps_video_stem(tmp_path):
@@ -72,3 +72,13 @@ def test_chunk_transcription_keeps_absolute_times_and_deduplicates_overlap():
                              window_seconds=6, context_seconds=2)
     assert [(cue.start, cue.end, cue.english) for cue in cues] == [
         (4, 6, "first"), (7, 9, "second")]
+
+
+def test_word_timing_splits_speech_across_long_pause():
+    from types import SimpleNamespace as Word
+    segment = Word(start=0, end=44, text=" No, you", words=[
+        Word(start=0, end=0.5, word=" No,"),
+        Word(start=30, end=30.4, word=" you")])
+    cues = segment_to_cues(segment, offset=100)
+    assert [(c.start, c.end, c.english) for c in cues] == [
+        (100, 100.9, "No,"), (130, 130.8, "you")]

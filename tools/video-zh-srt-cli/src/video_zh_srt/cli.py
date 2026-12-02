@@ -94,6 +94,24 @@ def translate_batch(lines: list[str], api_url: str, api_key: str, model: str) ->
     return parse_translation(result["choices"][0]["message"]["content"], len(lines))
 
 
+def segment_to_cues(segment, offset: float) -> list[Cue]:
+    words = getattr(segment, "words", None)
+    if not words:
+        return [Cue(offset + segment.start, offset + segment.end, segment.text.strip())]
+    groups = []
+    current = []
+    for word in words:
+        if current and (word.start - current[-1].end > 0.8
+                        or word.end - current[0].start > 7):
+            groups.append(current)
+            current = []
+        current.append(word)
+    if current:
+        groups.append(current)
+    return [Cue(offset + group[0].start, offset + group[-1].end + 0.4,
+                "".join(word.word for word in group).strip()) for group in groups]
+
+
 def transcribe_chunks(model, audio, window_seconds: int = 60,
                       context_seconds: int = 2) -> list[Cue]:
     sample_rate = 16000
@@ -106,14 +124,14 @@ def transcribe_chunks(model, audio, window_seconds: int = 60,
         clip_end = min(duration, core_start + window_seconds + context_seconds)
         clip = audio[round(clip_start * sample_rate):round(clip_end * sample_rate)]
         segments, _ = model.transcribe(clip, language="en", vad_filter=True,
-                                       beam_size=5, condition_on_previous_text=False)
+                                       beam_size=5, word_timestamps=True,
+                                       condition_on_previous_text=False)
         for segment in segments:
-            start = clip_start + segment.start
-            end = clip_start + segment.end
-            midpoint = (start + end) / 2
-            if (core_start <= midpoint < core_start + window_seconds
-                    and segment.text.strip() and end > start):
-                cues.append(Cue(start, end, segment.text.strip()))
+            for cue in segment_to_cues(segment, clip_start):
+                midpoint = (cue.start + cue.end) / 2
+                if (core_start <= midpoint < core_start + window_seconds
+                        and cue.english and cue.end > cue.start):
+                    cues.append(cue)
         print(f"已转写 {min(core_start + window_seconds, round(duration))}/{round(duration)} 秒",
               file=sys.stderr)
     return sorted(cues, key=lambda cue: cue.start)
