@@ -94,6 +94,31 @@ def translate_batch(lines: list[str], api_url: str, api_key: str, model: str) ->
     return parse_translation(result["choices"][0]["message"]["content"], len(lines))
 
 
+def transcribe_chunks(model, audio, window_seconds: int = 60,
+                      context_seconds: int = 2) -> list[Cue]:
+    sample_rate = 16000
+    duration = len(audio) / sample_rate
+    cues = []
+    for core_start in range(0, int(duration) + 1, window_seconds):
+        if core_start >= duration:
+            break
+        clip_start = max(0, core_start - context_seconds)
+        clip_end = min(duration, core_start + window_seconds + context_seconds)
+        clip = audio[round(clip_start * sample_rate):round(clip_end * sample_rate)]
+        segments, _ = model.transcribe(clip, language="en", vad_filter=True,
+                                       beam_size=5, condition_on_previous_text=False)
+        for segment in segments:
+            start = clip_start + segment.start
+            end = clip_start + segment.end
+            midpoint = (start + end) / 2
+            if (core_start <= midpoint < core_start + window_seconds
+                    and segment.text.strip() and end > start):
+                cues.append(Cue(start, end, segment.text.strip()))
+        print(f"已转写 {min(core_start + window_seconds, round(duration))}/{round(duration)} 秒",
+              file=sys.stderr)
+    return sorted(cues, key=lambda cue: cue.start)
+
+
 def transcribe(video: Path, model_name: str, device: str) -> list[Cue]:
     import numpy as np
     from faster_whisper import WhisperModel
@@ -104,10 +129,7 @@ def transcribe(video: Path, model_name: str, device: str) -> list[Cue]:
                         str(video), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le",
                         str(audio)], check=True)
         model = WhisperModel(model_name, device=device, compute_type="auto")
-        segments, _ = model.transcribe(np.fromfile(audio, dtype=np.float32), language="en", vad_filter=True,
-                                       beam_size=5, condition_on_previous_text=False)
-        return [Cue(segment.start, segment.end, segment.text.strip()) for segment in segments
-                if segment.text.strip() and segment.end > segment.start]
+        return transcribe_chunks(model, np.fromfile(audio, dtype=np.float32))
 
 
 def main(argv: list[str] | None = None) -> int:

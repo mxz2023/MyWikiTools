@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from video_zh_srt.cli import Cue, format_srt, output_path, parse_translation, translate_with_agent
+from video_zh_srt.cli import Cue, format_srt, output_path, parse_translation, translate_with_agent, transcribe_chunks
 
 
 def test_output_path_keeps_video_stem(tmp_path):
@@ -52,3 +52,23 @@ def test_cursor_translation_reads_final_result(tmp_path, monkeypatch):
 
     monkeypatch.setattr("video_zh_srt.cli.subprocess.run", fake_run)
     assert translate_with_agent(["Hello"], "cursor", tmp_path) == ["你好"]
+
+
+def test_chunk_transcription_keeps_absolute_times_and_deduplicates_overlap():
+    from types import SimpleNamespace
+    import numpy as np
+
+    class Model:
+        calls = 0
+
+        def transcribe(self, audio, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return iter([SimpleNamespace(start=4, end=6, text="first")]), None
+            return iter([SimpleNamespace(start=0, end=2, text="first"),
+                         SimpleNamespace(start=3, end=5, text="second")]), None
+
+    cues = transcribe_chunks(Model(), np.zeros(12 * 16000, dtype=np.float32),
+                             window_seconds=6, context_seconds=2)
+    assert [(cue.start, cue.end, cue.english) for cue in cues] == [
+        (4, 6, "first"), (7, 9, "second")]
