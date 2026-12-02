@@ -3,6 +3,7 @@
 Generate a Simplified Chinese `.zh.srt` file from an English video. The video is not modified.
 
 Requires Python 3.10+, `ffmpeg`, `faster-whisper` (installed with the package), and a signed-in Codex CLI by default. No API key is needed.
+The package includes `socksio` for environments that download models through a SOCKS proxy. Reinstall an older local copy with `pipx install --force ./tools/video-zh-srt-cli`.
 
 ```bash
 pipx install ./tools/video-zh-srt-cli

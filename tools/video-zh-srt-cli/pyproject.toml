@@ -7,7 +7,7 @@ name = "video-zh-srt-cli"
 version = "0.1.0"
 description = "Generate Chinese SRT subtitles from English video"
 requires-python = ">=3.10"
-dependencies = ["faster-whisper>=1.1,<2"]
+dependencies = ["faster-whisper>=1.1,<2", "socksio>=1.0,<2"]
 
 [project.scripts]
 video-zh-srt = "video_zh_srt.cli:main"

@@ -13,6 +13,8 @@ pipx install ./tools/video-zh-srt-cli
 
 首次运行会下载 faster-whisper 模型。先确认 Codex 登录：
 
+如果曾安装旧版，请在仓库根目录运行 `pipx install --force ./tools/video-zh-srt-cli` 更新依赖；新版已包含 SOCKS 代理所需的 `socksio`。
+
 ```bash
 codex login status
 ```
