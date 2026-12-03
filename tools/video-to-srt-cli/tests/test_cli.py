@@ -53,6 +53,19 @@ def test_codex_translation_uses_read_only_and_result_file(tmp_path, monkeypatch)
     assert kwargs["input"].find("Hello") >= 0
 
 
+def test_codex_translation_accepts_model_override(tmp_path, monkeypatch):
+    captured = []
+
+    def fake_run(command, **kwargs):
+        captured.extend(command)
+        Path(command[command.index("--output-last-message") + 1]).write_text(
+            '{"translations":["你好"]}', encoding="utf-8")
+
+    monkeypatch.setattr("video_zh_srt.cli.subprocess.run", fake_run)
+    translate_with_agent(["Hello"], "codex", tmp_path, model="gpt-6-luna")
+    assert captured[captured.index("--model") + 1] == "gpt-6-luna"
+
+
 def test_cursor_translation_reads_final_result(tmp_path, monkeypatch):
     class Result:
         stdout = '{"type":"result","result":"{\\"translations\\":[\\"你好\\"]}"}'

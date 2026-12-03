@@ -69,7 +69,8 @@ def translation_prompt(lines: list[str]) -> str:
     )
 
 
-def translate_with_agent(lines: list[str], agent: str, directory: Path) -> list[str]:
+def translate_with_agent(lines: list[str], agent: str, directory: Path,
+                         model: str | None = None) -> list[str]:
     prompt = translation_prompt(lines)
     if agent == "codex":
         result_file = directory / "translation.json"
@@ -82,6 +83,8 @@ def translate_with_agent(lines: list[str], agent: str, directory: Path) -> list[
         command = ["codex", "exec", "--ephemeral", "--skip-git-repo-check",
                    "--sandbox", "read-only", "-C", str(directory),
                    "--output-schema", str(schema_file), "--output-last-message", str(result_file), "-"]
+        if model:
+            command[2:2] = ["--model", model]
         subprocess.run(command, input=prompt, text=True, capture_output=True,
                        check=True, timeout=600)
         return parse_translation(result_file.read_text(encoding="utf-8"), len(lines))
@@ -214,6 +217,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", default="auto", help="cpu/cuda/auto，默认 auto")
     parser.add_argument("--translator", choices=["codex", "cursor", "api"], default="codex",
                         help="翻译工具，默认 codex；无需 API Key")
+    parser.add_argument("--codex-model", help="Codex 翻译模型，例如 gpt-6-luna；默认使用 Codex 配置")
     parser.add_argument("--language", choices=["zh", "en", "both"], default="both",
                         help="输出语言：zh 中文，en 英文，both 中英双语（默认）")
     parser.add_argument("--all-languages", action="store_true",
@@ -250,7 +254,8 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     with tempfile.TemporaryDirectory() as directory:
                         translations = translate_with_agent([cue.english for cue in batch],
-                                                            args.translator, Path(directory))
+                                                            args.translator, Path(directory),
+                                                            model=args.codex_model if args.translator == "codex" else None)
                 for cue, chinese in zip(batch, translations):
                     cue.chinese = chinese
                 print(f"已翻译 {start + len(batch)}/{len(cues)} 条", file=sys.stderr)
