@@ -33,9 +33,13 @@ def timestamp(seconds: float) -> str:
 
 def format_srt(cues: list[Cue]) -> str:
     return "\n\n".join(
-        f"{number}\n{timestamp(cue.start)} --> {timestamp(cue.end)}\n{cue.chinese}\n{cue.english}"
+        f"{number}\n{timestamp(cue.start)} --> {timestamp(subtitle_end(cue))}\n{cue.chinese}\n{cue.english}"
         for number, cue in enumerate(cues, 1)
     ) + "\n"
+
+
+def subtitle_end(cue: Cue, minimum: float = 2.5, maximum: float = 7.0) -> float:
+    return cue.start + min(maximum, max(minimum, cue.end - cue.start))
 
 
 def parse_translation(content: str, expected: int) -> list[str]:
@@ -112,8 +116,29 @@ def segment_to_cues(segment, offset: float) -> list[Cue]:
                 "".join(word.word for word in group).strip()) for group in groups]
 
 
+def normalize_cues(cues: list[Cue]) -> list[Cue]:
+    cues.sort(key=lambda cue: cue.start)
+    merged = []
+    for cue in cues:
+        if merged and cue.start < subtitle_end(merged[-1]):
+            previous = merged[-1]
+            same_text = (cue.english.casefold() in previous.english.casefold()
+                         or previous.english.casefold() in cue.english.casefold())
+            close_start = cue.start - previous.start <= 0.6
+            if same_text and close_start:
+                if len(cue.english) > len(previous.english):
+                    cue.start = previous.start
+                    merged[-1] = cue
+                else:
+                    previous.end = max(previous.end, cue.end)
+                continue
+            previous.end = max(previous.start + 0.3, cue.start)
+        merged.append(cue)
+    return merged
+
+
 def transcribe_chunks(model, audio, window_seconds: int = 60,
-                      context_seconds: int = 5) -> list[Cue]:
+                      context_seconds: int = 5, rescue_vad: bool = True) -> list[Cue]:
     sample_rate = 16000
     duration = len(audio) / sample_rate
     cues = []
@@ -126,15 +151,39 @@ def transcribe_chunks(model, audio, window_seconds: int = 60,
         segments, _ = model.transcribe(clip, language="en", vad_filter=True,
                                        beam_size=5, word_timestamps=True,
                                        condition_on_previous_text=False)
+        core_end = min(duration, core_start + window_seconds)
+        core_cues = []
         for segment in segments:
             for cue in segment_to_cues(segment, clip_start):
                 midpoint = (cue.start + cue.end) / 2
-                if (core_start <= midpoint < core_start + window_seconds
-                        and cue.english and cue.end > cue.start):
-                    cues.append(cue)
+                if (core_start <= midpoint < core_end and cue.english
+                        and cue.end > cue.start):
+                    core_cues.append(cue)
+        cues.extend(core_cues)
+        if rescue_vad:
+            gaps = []
+            cursor = core_start
+            for cue in core_cues:
+                if cue.start - cursor > 1.5:
+                    gaps.append((cursor, cue.start))
+                cursor = max(cursor, cue.end)
+            if core_end - cursor > 1.5:
+                gaps.append((cursor, core_end))
+            for gap_start, gap_end in gaps:
+                rescue_start = max(clip_start, gap_start - 1)
+                rescue_end = min(clip_end, gap_end + 1)
+                rescue_audio = audio[round(rescue_start * sample_rate):round(rescue_end * sample_rate)]
+                rescue_segments, _ = model.transcribe(
+                    rescue_audio, language="en", vad_filter=False, beam_size=5,
+                    word_timestamps=True, condition_on_previous_text=False)
+                for segment in rescue_segments:
+                    for cue in segment_to_cues(segment, rescue_start):
+                        midpoint = (cue.start + cue.end) / 2
+                        if gap_start <= midpoint < gap_end and cue.english:
+                            cues.append(cue)
         print(f"已转写 {min(core_start + window_seconds, round(duration))}/{round(duration)} 秒",
               file=sys.stderr)
-    return sorted(cues, key=lambda cue: cue.start)
+    return normalize_cues(cues)
 
 
 def transcribe(video: Path, model_name: str, device: str) -> list[Cue]:
