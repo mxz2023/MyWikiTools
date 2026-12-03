@@ -12,6 +12,12 @@ def test_output_path_keeps_video_stem(tmp_path):
     assert output_path(video, "both") == tmp_path / "偷情1.bilingual.srt"
 
 
+def test_all_language_output_paths_are_distinct(tmp_path):
+    video = tmp_path / "sample.mp4"
+    assert [output_path(video, lang).name for lang in ("zh", "en", "both")] == [
+        "sample.zh.srt", "sample.en.srt", "sample.bilingual.srt"]
+
+
 def test_srt_uses_original_times_and_bilingual_text():
     cues = [Cue(1.235, 3.5, "Hello", "你好"), Cue(4, 5, "Bye", "再见")]
     assert format_srt(cues, "both") == (

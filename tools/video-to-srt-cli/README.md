@@ -20,4 +20,12 @@ video-to-srt --language both video.mp4  # video.bilingual.srt
 
 English-only mode skips translation. Chinese and bilingual modes translate recognized English cues.
 
+Generate all three files in one transcription and translation run:
+
+```bash
+video-to-srt --all-languages video.mp4
+```
+
+This writes `video.zh.srt`, `video.en.srt`, and `video.bilingual.srt`.
+
 Use `--translator cursor` with a signed-in Cursor CLI. The optional `--translator api` mode requires `SUBTITLE_API_KEY` and `SUBTITLE_API_MODEL`, and accepts `SUBTITLE_API_URL` for compatible endpoints. The default output is `/path/to/video.bilingual.srt`; use `-o` to change it and `--force` to overwrite it. See [中文说明](README.zh.md).

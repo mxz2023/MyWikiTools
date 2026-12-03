@@ -35,6 +35,14 @@ video-to-srt --language both '/path/to/video.mp4'  # video.bilingual.srt
 
 英文模式不调用 Codex 或 Cursor 翻译。中文和双语模式会将识别出的英文字幕翻译为中文。
 
+一次同时生成三种文件：
+
+```bash
+video-to-srt --all-languages '/path/to/video.mp4'
+```
+
+会输出 `video.zh.srt`、`video.en.srt` 和 `video.bilingual.srt`；只转写一次，中文翻译也只运行一轮。可与 `--force` 一起使用以覆盖已有文件。
+
 也可选用已登录的 Cursor CLI：`video-to-srt --translator cursor 视频.mp4`。先运行 `agent status` 检查登录。只有选择 `--translator api` 时，才需要设置 `SUBTITLE_API_KEY` 和 `SUBTITLE_API_MODEL`；兼容服务还可设置 `SUBTITLE_API_URL`。
 
 默认输出 `/Users/gemini/Downloads/偷情1.bilingual.srt`。可用 `-o` 指定输出，`--force` 覆盖已有文件，`--whisper-model` 调整识别模型（默认 `medium`），`--device cpu` 强制 CPU。

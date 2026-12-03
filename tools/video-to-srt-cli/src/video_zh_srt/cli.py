@@ -216,16 +216,21 @@ def main(argv: list[str] | None = None) -> int:
                         help="翻译工具，默认 codex；无需 API Key")
     parser.add_argument("--language", choices=["zh", "en", "both"], default="both",
                         help="输出语言：zh 中文，en 英文，both 中英双语（默认）")
+    parser.add_argument("--all-languages", action="store_true",
+                        help="一次生成中文、英文和中英双语三个 SRT")
     parser.add_argument("--api-url", default=os.getenv("SUBTITLE_API_URL", "https://api.openai.com/v1/chat/completions"))
     parser.add_argument("--api-model", default=os.getenv("SUBTITLE_API_MODEL"))
     parser.add_argument("--batch-size", type=int, default=20)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
-    destination = args.output or output_path(args.video, args.language)
+    languages = ["zh", "en", "both"] if args.all_languages else [args.language]
+    destinations = ([args.output] if args.output else
+                    [output_path(args.video, language) for language in languages])
     if not args.video.is_file():
         parser.error(f"视频不存在：{args.video}")
-    if destination.exists() and not args.force:
-        parser.error(f"输出已存在：{destination}；如需覆盖，使用 --force")
+    existing = [path for path in destinations if path.exists()]
+    if existing and not args.force:
+        parser.error(f"输出已存在：{', '.join(map(str, existing))}；如需覆盖，使用 --force")
     if args.translator == "api" and (not os.getenv("SUBTITLE_API_KEY") or not args.api_model):
         parser.error("需要设置 SUBTITLE_API_KEY 和 SUBTITLE_API_MODEL（或传入 --api-model）")
     if args.translator != "api" and not shutil.which("codex" if args.translator == "codex" else "agent"):
@@ -236,7 +241,7 @@ def main(argv: list[str] | None = None) -> int:
         cues = transcribe(args.video, args.whisper_model, args.device)
         if not cues:
             raise ValueError("未识别到英语语音")
-        if args.language in {"zh", "both"}:
+        if any(language in {"zh", "both"} for language in languages):
             for start in range(0, len(cues), args.batch_size):
                 batch = cues[start:start + args.batch_size]
                 if args.translator == "api":
@@ -249,13 +254,17 @@ def main(argv: list[str] | None = None) -> int:
                 for cue, chinese in zip(batch, translations):
                     cue.chinese = chinese
                 print(f"已翻译 {start + len(batch)}/{len(cues)} 条", file=sys.stderr)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=destination.parent,
-                                         suffix=".srt", delete=False) as temporary:
-            temporary.write(format_srt(cues, args.language))
-            temporary_path = Path(temporary.name)
-        temporary_path.replace(destination)
-        print(destination)
+        completed = []
+        for language, destination in zip(languages, destinations):
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=destination.parent,
+                                             suffix=".srt", delete=False) as temporary:
+                temporary.write(format_srt(cues, language))
+                temporary_path = Path(temporary.name)
+            temporary_path.replace(destination)
+            completed.append(destination)
+        for path in completed:
+            print(path)
         return 0
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired,
             ValueError, KeyError, ImportError) as exc:
