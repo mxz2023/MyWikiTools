@@ -1,6 +1,6 @@
 # video-zh-srt
 
-输入英语视频，输出同目录下的中英双语字幕 `.srt`，每条字幕上方为中文、下方为英文。工具只生成字幕文件，不修改视频。
+输入英语视频，输出同目录下的字幕 `.srt`，可选中文、英文或中英双语。工具只生成字幕文件，不修改视频。
 
 ## 安装
 
@@ -25,9 +25,19 @@ codex login status
 video-zh-srt '/Users/gemini/Downloads/偷情1.mp4'
 ```
 
+通过 `--language` 选择输出语言；默认 `both`：
+
+```bash
+video-zh-srt --language zh '/path/to/video.mp4'    # video.zh.srt
+video-zh-srt --language en '/path/to/video.mp4'    # video.en.srt
+video-zh-srt --language both '/path/to/video.mp4'  # video.bilingual.srt
+```
+
+英文模式不调用 Codex 或 Cursor 翻译。中文和双语模式会将识别出的英文字幕翻译为中文。
+
 也可选用已登录的 Cursor CLI：`video-zh-srt --translator cursor 视频.mp4`。先运行 `agent status` 检查登录。只有选择 `--translator api` 时，才需要设置 `SUBTITLE_API_KEY` 和 `SUBTITLE_API_MODEL`；兼容服务还可设置 `SUBTITLE_API_URL`。
 
-默认输出 `/Users/gemini/Downloads/偷情1.srt`。可用 `-o` 指定输出，`--force` 覆盖已有文件，`--whisper-model` 调整识别模型（默认 `medium`），`--device cpu` 强制 CPU。
+默认输出 `/Users/gemini/Downloads/偷情1.bilingual.srt`。可用 `-o` 指定输出，`--force` 覆盖已有文件，`--whisper-model` 调整识别模型（默认 `medium`），`--device cpu` 强制 CPU。
 
 音频识别在本机运行；字幕文本会发送到所选 Codex、Cursor 或 API 服务，请按视频隐私要求选择。Codex 调用在临时目录以只读模式运行；Cursor 调用使用 Ask 模式。长视频会分批调用，可能消耗订阅额度。
 

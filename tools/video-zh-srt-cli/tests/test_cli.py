@@ -6,15 +6,20 @@ from video_zh_srt.cli import Cue, format_srt, output_path, parse_translation, tr
 
 
 def test_output_path_keeps_video_stem(tmp_path):
-    assert output_path(tmp_path / "偷情1.mp4") == tmp_path / "偷情1.srt"
+    video = tmp_path / "偷情1.mp4"
+    assert output_path(video, "zh") == tmp_path / "偷情1.zh.srt"
+    assert output_path(video, "en") == tmp_path / "偷情1.en.srt"
+    assert output_path(video, "both") == tmp_path / "偷情1.bilingual.srt"
 
 
 def test_srt_uses_original_times_and_bilingual_text():
     cues = [Cue(1.235, 3.5, "Hello", "你好"), Cue(4, 5, "Bye", "再见")]
-    assert format_srt(cues) == (
+    assert format_srt(cues, "both") == (
         "1\n00:00:01,235 --> 00:00:03,735\n你好\nHello\n\n"
         "2\n00:00:04,000 --> 00:00:06,500\n再见\nBye\n"
     )
+    assert format_srt(cues, "en").splitlines()[2] == "Hello"
+    assert format_srt(cues, "zh").splitlines()[2] == "你好"
 
 
 def test_translation_rejects_missing_items():

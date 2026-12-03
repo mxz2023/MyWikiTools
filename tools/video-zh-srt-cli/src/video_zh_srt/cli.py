@@ -19,8 +19,11 @@ class Cue:
     chinese: str = ""
 
 
-def output_path(video: Path) -> Path:
-    return video.with_suffix(".srt")
+def output_path(video: Path, language: str = "both") -> Path:
+    suffix = {"zh": ".zh", "en": ".en", "both": ".bilingual"}.get(language)
+    if suffix is None:
+        raise ValueError(f"不支持的字幕语言模式：{language}")
+    return video.with_name(video.stem + suffix + ".srt")
 
 
 def timestamp(seconds: float) -> str:
@@ -31,9 +34,13 @@ def timestamp(seconds: float) -> str:
     return f"{hours:02}:{minutes:02}:{seconds:02},{milliseconds:03}"
 
 
-def format_srt(cues: list[Cue]) -> str:
+def format_srt(cues: list[Cue], language: str = "both") -> str:
+    if language not in {"zh", "en", "both"}:
+        raise ValueError(f"不支持的字幕语言模式：{language}")
     return "\n\n".join(
-        f"{number}\n{timestamp(cue.start)} --> {timestamp(subtitle_end(cue))}\n{cue.chinese}\n{cue.english}"
+        f"{number}\n{timestamp(cue.start)} --> {timestamp(subtitle_end(cue))}\n"
+        + (f"{cue.chinese}\n" if language in {"zh", "both"} else "")
+        + (cue.english if language in {"en", "both"} else "")
         for number, cue in enumerate(cues, 1)
     ) + "\n"
 
@@ -207,12 +214,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--device", default="auto", help="cpu/cuda/auto，默认 auto")
     parser.add_argument("--translator", choices=["codex", "cursor", "api"], default="codex",
                         help="翻译工具，默认 codex；无需 API Key")
+    parser.add_argument("--language", choices=["zh", "en", "both"], default="both",
+                        help="输出语言：zh 中文，en 英文，both 中英双语（默认）")
     parser.add_argument("--api-url", default=os.getenv("SUBTITLE_API_URL", "https://api.openai.com/v1/chat/completions"))
     parser.add_argument("--api-model", default=os.getenv("SUBTITLE_API_MODEL"))
     parser.add_argument("--batch-size", type=int, default=20)
     parser.add_argument("--force", action="store_true")
     args = parser.parse_args(argv)
-    destination = args.output or output_path(args.video)
+    destination = args.output or output_path(args.video, args.language)
     if not args.video.is_file():
         parser.error(f"视频不存在：{args.video}")
     if destination.exists() and not args.force:
@@ -227,22 +236,23 @@ def main(argv: list[str] | None = None) -> int:
         cues = transcribe(args.video, args.whisper_model, args.device)
         if not cues:
             raise ValueError("未识别到英语语音")
-        for start in range(0, len(cues), args.batch_size):
-            batch = cues[start:start + args.batch_size]
-            if args.translator == "api":
-                translations = translate_batch([cue.english for cue in batch], args.api_url,
-                                               os.environ["SUBTITLE_API_KEY"], args.api_model)
-            else:
-                with tempfile.TemporaryDirectory() as directory:
-                    translations = translate_with_agent([cue.english for cue in batch],
-                                                        args.translator, Path(directory))
-            for cue, chinese in zip(batch, translations):
-                cue.chinese = chinese
-            print(f"已翻译 {start + len(batch)}/{len(cues)} 条", file=sys.stderr)
+        if args.language in {"zh", "both"}:
+            for start in range(0, len(cues), args.batch_size):
+                batch = cues[start:start + args.batch_size]
+                if args.translator == "api":
+                    translations = translate_batch([cue.english for cue in batch], args.api_url,
+                                                   os.environ["SUBTITLE_API_KEY"], args.api_model)
+                else:
+                    with tempfile.TemporaryDirectory() as directory:
+                        translations = translate_with_agent([cue.english for cue in batch],
+                                                            args.translator, Path(directory))
+                for cue, chinese in zip(batch, translations):
+                    cue.chinese = chinese
+                print(f"已翻译 {start + len(batch)}/{len(cues)} 条", file=sys.stderr)
         destination.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=destination.parent,
                                          suffix=".srt", delete=False) as temporary:
-            temporary.write(format_srt(cues))
+            temporary.write(format_srt(cues, args.language))
             temporary_path = Path(temporary.name)
         temporary_path.replace(destination)
         print(destination)
