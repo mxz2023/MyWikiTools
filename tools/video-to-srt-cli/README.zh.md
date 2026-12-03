@@ -1,4 +1,4 @@
-# video-zh-srt
+# video-to-srt
 
 输入英语视频，输出同目录下的字幕 `.srt`，可选中文、英文或中英双语。工具只生成字幕文件，不修改视频。
 
@@ -8,12 +8,12 @@
 
 ```bash
 brew install ffmpeg
-pipx install ./tools/video-zh-srt-cli
+pipx install ./tools/video-to-srt-cli
 ```
 
 首次运行会下载 faster-whisper 模型。先确认 Codex 登录：
 
-如果曾安装旧版，请在仓库根目录运行 `pipx install --force ./tools/video-zh-srt-cli` 更新依赖；新版已包含 SOCKS 代理所需的 `socksio`。
+如果曾安装旧版，请在仓库根目录运行 `pipx install --force ./tools/video-to-srt-cli` 更新依赖；新版已包含 SOCKS 代理所需的 `socksio`。
 
 ```bash
 codex login status
@@ -22,20 +22,20 @@ codex login status
 运行：
 
 ```bash
-video-zh-srt '/Users/gemini/Downloads/偷情1.mp4'
+video-to-srt '/Users/gemini/Downloads/偷情1.mp4'
 ```
 
 通过 `--language` 选择输出语言；默认 `both`：
 
 ```bash
-video-zh-srt --language zh '/path/to/video.mp4'    # video.zh.srt
-video-zh-srt --language en '/path/to/video.mp4'    # video.en.srt
-video-zh-srt --language both '/path/to/video.mp4'  # video.bilingual.srt
+video-to-srt --language zh '/path/to/video.mp4'    # video.zh.srt
+video-to-srt --language en '/path/to/video.mp4'    # video.en.srt
+video-to-srt --language both '/path/to/video.mp4'  # video.bilingual.srt
 ```
 
 英文模式不调用 Codex 或 Cursor 翻译。中文和双语模式会将识别出的英文字幕翻译为中文。
 
-也可选用已登录的 Cursor CLI：`video-zh-srt --translator cursor 视频.mp4`。先运行 `agent status` 检查登录。只有选择 `--translator api` 时，才需要设置 `SUBTITLE_API_KEY` 和 `SUBTITLE_API_MODEL`；兼容服务还可设置 `SUBTITLE_API_URL`。
+也可选用已登录的 Cursor CLI：`video-to-srt --translator cursor 视频.mp4`。先运行 `agent status` 检查登录。只有选择 `--translator api` 时，才需要设置 `SUBTITLE_API_KEY` 和 `SUBTITLE_API_MODEL`；兼容服务还可设置 `SUBTITLE_API_URL`。
 
 默认输出 `/Users/gemini/Downloads/偷情1.bilingual.srt`。可用 `-o` 指定输出，`--force` 覆盖已有文件，`--whisper-model` 调整识别模型（默认 `medium`），`--device cpu` 强制 CPU。
 
