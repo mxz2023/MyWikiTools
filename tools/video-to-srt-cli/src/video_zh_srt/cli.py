@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -17,6 +18,55 @@ class Cue:
     end: float
     english: str
     chinese: str = ""
+
+
+def checkpoint_path(video: Path) -> Path:
+    return video.with_name(video.stem + ".video-to-srt.json")
+
+
+def atomic_write_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent,
+                                     suffix=".tmp", delete=False) as temporary:
+        json.dump(value, temporary, ensure_ascii=False)
+        temporary.write("\n")
+        temporary_path = Path(temporary.name)
+    temporary_path.replace(path)
+
+
+def video_fingerprint(video: Path) -> dict:
+    stat = video.stat()
+    digest = hashlib.sha256()
+    with video.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": digest.hexdigest()}
+
+
+def load_checkpoint(path: Path, video: Path, model_name: str, device: str,
+                    translation_identity: dict | None = None) -> dict:
+    identity = {"video": str(video.resolve()), "fingerprint": video_fingerprint(video),
+                "whisper_model": model_name, "device": device}
+    if not path.exists():
+        return {"version": 1, "identity": identity,
+                "translation_identity": translation_identity or {},
+                "cues": [], "next_chunk": 0,
+                "transcription_complete": False}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"检查点无法读取：{path}（{exc}）；请先备份或删除检查点后重试") from exc
+    if data.get("version") != 1 or data.get("identity") != identity:
+        raise ValueError(f"检查点与当前视频或识别参数不匹配：{path}；请使用 --restart-transcription 重建")
+    if not isinstance(data.get("cues"), list) or not isinstance(data.get("next_chunk"), int):
+        raise ValueError(f"检查点格式无效：{path}；请使用 --restart-transcription 重建")
+    new_translation_identity = translation_identity or {}
+    if data.get("translation_identity") != new_translation_identity:
+        for cue in data["cues"]:
+            cue["chinese"] = ""
+        data["translation_identity"] = new_translation_identity
+        atomic_write_json(path, data)
+    return data
 
 
 def output_path(video: Path, language: str = "both") -> Path:
@@ -47,6 +97,73 @@ def format_srt(cues: list[Cue], language: str = "both") -> str:
 
 def subtitle_end(cue: Cue, minimum: float = 2.5, maximum: float = 7.0) -> float:
     return cue.start + min(maximum, max(minimum, cue.end - cue.start))
+
+
+def parse_timestamp(value: str) -> float:
+    match = re.fullmatch(r"(\d{2}):(\d{2}):(\d{2}),(\d{3})", value)
+    if match is None:
+        raise ValueError(f"无效的 SRT 时间码：{value}")
+    hours, minutes, seconds, milliseconds = map(int, match.groups())
+    return hours * 3600 + minutes * 60 + seconds + milliseconds / 1000
+
+
+def join_subtitle_fragments(fragments: list[str], chinese: bool) -> str:
+    parts = [fragment.strip() for fragment in fragments if fragment.strip()]
+    if not parts:
+        return ""
+    result = parts[0]
+    for part in parts[1:]:
+        if chinese:
+            separator = "" if result.endswith(tuple("。！？!?；;，,、…：:")) else "，"
+        else:
+            separator = " " if result.endswith(tuple(".!?;,:…")) else ", "
+        result += separator + part
+    return result
+
+
+def merge_overlapping_srt(content: str, language: str) -> tuple[str, int]:
+    """Merge overlapping SRT entries into one display block per language."""
+    expected_lines = 2 if language == "both" else 1
+    max_duration = 7.0
+    max_line_lengths = [55, 90] if language == "both" else [55 if language == "zh" else 90]
+    chinese_lines = [True, False] if language == "both" else [language == "zh"]
+    entries = []
+    for block in re.split(r"\n\s*\n", content.strip()):
+        lines = block.splitlines()
+        if len(lines) != expected_lines + 2 or not lines[0].isdigit():
+            raise ValueError("SRT 条目格式无效")
+        times = lines[1].split(" --> ")
+        if len(times) != 2:
+            raise ValueError("SRT 时间段格式无效")
+        start, end = (parse_timestamp(value) for value in times)
+        if end <= start:
+            raise ValueError("SRT 时间段结束时间必须晚于开始时间")
+        entries.append((start, end, [line.strip() for line in lines[2:]]))
+    entries.sort(key=lambda entry: entry[0])
+    merged = []
+    for start, end, lines in entries:
+        if merged and start < merged[-1][1]:
+            previous = merged[-1]
+            combined = [group + ([] if line in group else [line])
+                        for group, line in zip(previous[2], lines)]
+            too_long = (max(previous[1], end) - previous[0] > max_duration
+                        or any(len(join_subtitle_fragments(group, chinese)) > limit
+                               for group, chinese, limit in zip(combined, chinese_lines,
+                                                                max_line_lengths)))
+            if too_long and start > previous[0] + 0.1:
+                previous[1] = start
+            else:
+                previous[1] = max(previous[1], end)
+                previous[2] = combined
+                continue
+        merged.append([start, end, [[line] for line in lines]])
+    rendered = []
+    for number, (start, end, line_groups) in enumerate(merged, 1):
+        text_lines = [join_subtitle_fragments(group, chinese)
+                      for group, chinese in zip(line_groups, chinese_lines)]
+        rendered.append(f"{number}\n{timestamp(start)} --> {timestamp(end)}\n"
+                        + "\n".join(text_lines))
+    return "\n\n".join(rendered) + "\n", len(entries) - len(merged)
 
 
 def parse_translation(content: str, expected: int) -> list[str]:
@@ -108,6 +225,67 @@ def translate_batch(lines: list[str], api_url: str, api_key: str, model: str) ->
     return parse_translation(result["choices"][0]["message"]["content"], len(lines))
 
 
+def translate_with_retry(lines: list[str], translator: str, directory: Path,
+                         model: str | None = None, api_url: str | None = None,
+                         api_key: str | None = None, api_model: str | None = None,
+                         batch_label: str = "") -> list[str]:
+    """Translate one batch, splitting malformed responses to isolate bad outputs."""
+    try:
+        if translator == "api":
+            if not all((api_url, api_key, api_model)):
+                raise ValueError("API 翻译缺少 URL、Key 或模型配置")
+            return translate_batch(lines, api_url, api_key, api_model)
+        return translate_with_agent(lines, translator, directory, model=model)
+    except (ValueError, KeyError, json.JSONDecodeError) as exc:
+        if len(lines) == 1:
+            label = f"（批次 {batch_label}）" if batch_label else ""
+            raise ValueError(f"单条字幕翻译失败{label}：{exc}；英文原文：{lines[0]}") from exc
+        midpoint = len(lines) // 2
+        print(f"翻译批次输出不完整，拆分重试 {len(lines)} 条 → {midpoint}+{len(lines) - midpoint} 条",
+              file=sys.stderr)
+        left = translate_with_retry(lines[:midpoint], translator, directory, model=model,
+                                    api_url=api_url, api_key=api_key, api_model=api_model,
+                                    batch_label=f"{batch_label}.1" if batch_label else "1")
+        right = translate_with_retry(lines[midpoint:], translator, directory, model=model,
+                                     api_url=api_url, api_key=api_key, api_model=api_model,
+                                     batch_label=f"{batch_label}.2" if batch_label else "2")
+        return left + right
+
+
+def translate_cues(cues: list[Cue], translator: str, batch_size: int,
+                   api_url: str | None = None, api_key: str | None = None,
+                   api_model: str | None = None, model: str | None = None,
+                   checkpoint_file: Path | None = None,
+                   checkpoint: dict | None = None) -> None:
+    total = len(cues)
+    for start in range(0, total, batch_size):
+        batch = cues[start:start + batch_size]
+        if all(cue.chinese for cue in batch):
+            print(f"已恢复翻译 {min(start + len(batch), total)}/{total} 条", file=sys.stderr)
+            continue
+        with tempfile.TemporaryDirectory() as directory:
+            translations = translate_with_retry(
+                [cue.english for cue in batch], translator, Path(directory), model=model,
+                api_url=api_url, api_key=api_key, api_model=api_model,
+                batch_label=str(start // batch_size + 1))
+        for cue, chinese in zip(batch, translations):
+            cue.chinese = chinese
+        if checkpoint_file is not None and checkpoint is not None:
+            checkpoint["cues"] = [cue_to_dict(cue) for cue in cues]
+            atomic_write_json(checkpoint_file, checkpoint)
+        print(f"已翻译 {start + len(batch)}/{total} 条", file=sys.stderr)
+
+
+def cue_to_dict(cue: Cue) -> dict:
+    return {"start": cue.start, "end": cue.end, "english": cue.english,
+            "chinese": cue.chinese}
+
+
+def cue_from_dict(value: dict) -> Cue:
+    return Cue(float(value["start"]), float(value["end"]),
+               str(value["english"]), str(value.get("chinese", "")))
+
+
 def segment_to_cues(segment, offset: float) -> list[Cue]:
     words = getattr(segment, "words", None)
     if not words:
@@ -148,13 +326,19 @@ def normalize_cues(cues: list[Cue]) -> list[Cue]:
 
 
 def transcribe_chunks(model, audio, window_seconds: int = 60,
-                      context_seconds: int = 5, rescue_vad: bool = True) -> list[Cue]:
+                      context_seconds: int = 5, rescue_vad: bool = True,
+                      checkpoint: dict | None = None,
+                      checkpoint_file: Path | None = None) -> list[Cue]:
     sample_rate = 16000
     duration = len(audio) / sample_rate
-    cues = []
-    for core_start in range(0, int(duration) + 1, window_seconds):
+    cues = ([cue_from_dict(item) for item in checkpoint.get("cues", [])]
+            if checkpoint is not None else [])
+    next_chunk = checkpoint.get("next_chunk", 0) if checkpoint is not None else 0
+    for chunk_index, core_start in enumerate(range(0, int(duration) + 1, window_seconds)):
         if core_start >= duration:
             break
+        if chunk_index < next_chunk:
+            continue
         clip_start = max(0, core_start - context_seconds)
         clip_end = min(duration, core_start + window_seconds + context_seconds)
         clip = audio[round(clip_start * sample_rate):round(clip_end * sample_rate)]
@@ -193,10 +377,26 @@ def transcribe_chunks(model, audio, window_seconds: int = 60,
                             cues.append(cue)
         print(f"已转写 {min(core_start + window_seconds, round(duration))}/{round(duration)} 秒",
               file=sys.stderr)
-    return normalize_cues(cues)
+        if checkpoint is not None and checkpoint_file is not None:
+            checkpoint["cues"] = [cue_to_dict(cue) for cue in cues]
+            checkpoint["next_chunk"] = chunk_index + 1
+            atomic_write_json(checkpoint_file, checkpoint)
+    normalized = normalize_cues(cues)
+    if checkpoint is not None and checkpoint_file is not None:
+        checkpoint["cues"] = [cue_to_dict(cue) for cue in normalized]
+        checkpoint["next_chunk"] = (int(duration) + window_seconds - 1) // window_seconds
+        checkpoint["transcription_complete"] = True
+        atomic_write_json(checkpoint_file, checkpoint)
+    return normalized
 
 
-def transcribe(video: Path, model_name: str, device: str) -> list[Cue]:
+def transcribe(video: Path, model_name: str, device: str,
+               checkpoint: dict | None = None,
+               checkpoint_file: Path | None = None) -> list[Cue]:
+    if checkpoint and checkpoint.get("transcription_complete"):
+        print(f"从检查点恢复转写结果：{len(checkpoint.get('cues', []))} 条字幕。",
+              file=sys.stderr)
+        return [cue_from_dict(item) for item in checkpoint.get("cues", [])]
     import numpy as np
     from faster_whisper import WhisperModel
 
@@ -206,59 +406,164 @@ def transcribe(video: Path, model_name: str, device: str) -> list[Cue]:
                         str(video), "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le",
                         str(audio)], check=True)
         model = WhisperModel(model_name, device=device, compute_type="auto")
-        return transcribe_chunks(model, np.fromfile(audio, dtype=np.float32))
+        return transcribe_chunks(model, np.fromfile(audio, dtype=np.float32),
+                                 checkpoint=checkpoint, checkpoint_file=checkpoint_file)
+
+
+class CliHelpFormatter(argparse.RawDescriptionHelpFormatter):
+    """Use the same visible help headings as the project's gmp CLI."""
+
+    def add_usage(self, usage, actions, groups, prefix="Usage: "):
+        super().add_usage(usage, actions, groups, prefix)
+
+    def start_section(self, heading):
+        super().start_section({"positional arguments": "Arguments",
+                               "options": "Options"}.get(heading, heading))
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="从英语视频生成同步的简体中文字幕 SRT")
-    parser.add_argument("video", type=Path)
-    parser.add_argument("-o", "--output", type=Path)
-    parser.add_argument("--whisper-model", default="medium", help="faster-whisper 模型，默认 medium")
-    parser.add_argument("--device", default="auto", help="cpu/cuda/auto，默认 auto")
-    parser.add_argument("--translator", choices=["codex", "cursor", "api"], default="codex",
-                        help="翻译工具，默认 codex；无需 API Key")
-    parser.add_argument("--codex-model", help="Codex 翻译模型，例如 gpt-6-luna；默认使用 Codex 配置")
-    parser.add_argument("--language", choices=["zh", "en", "both"], default="both",
-                        help="输出语言：zh 中文，en 英文，both 中英双语（默认）")
-    parser.add_argument("--all-languages", action="store_true",
-                        help="一次生成中文、英文和中英双语三个 SRT")
-    parser.add_argument("--api-url", default=os.getenv("SUBTITLE_API_URL", "https://api.openai.com/v1/chat/completions"))
-    parser.add_argument("--api-model", default=os.getenv("SUBTITLE_API_MODEL"))
-    parser.add_argument("--batch-size", type=int, default=20)
-    parser.add_argument("--force", action="store_true")
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "generate":
+        argv.pop(0)
+    elif argv and argv[0] == "describe":
+        argv[:1] = ["--describe"]
+    json_errors = "--json-errors" in argv or "-e" in argv
+    parser = argparse.ArgumentParser(
+        prog="video-to-srt",
+        usage="%(prog)s [OPTIONS] [COMMAND] [VIDEO]",
+        description="Generate synchronized subtitle files from a local English-language video. / 从本地英语视频生成同步字幕。",
+        epilog=("Commands:\n"
+                "  generate VIDEO  Generate SRT files / 生成字幕文件\n"
+                "  describe        Print JSON CLI contract / 输出 JSON 命令契约\n\n"
+                "The VIDEO argument also works without 'generate'. / 视频路径可直接传入。\n"
+                "Command aliases / 命令别名: video-to-srt | vts\n"
+                "Defaults / 默认: language=both, translator=codex, whisper-model=medium.\n"
+                "Exit codes / 退出码: 0 success / 成功; 1 processing error / 处理失败; "
+                "2 argument or config error / 参数或配置错误。\n"
+                "Agent output / Agent 输出: use -j -e for JSON results and errors / "
+                "用 -j -e 获取 JSON 结果和错误。"),
+        formatter_class=CliHelpFormatter,
+        add_help=False)
+    parser.add_argument("-h", "--help", action="help",
+                        help="Show this help message and exit / 显示帮助并退出")
+    parser.add_argument("video", type=Path, nargs="?",
+                        help="Local English video file / 本地英语视频文件")
+    parser.add_argument("-o", "--output", type=Path,
+                        help="Output SRT path for one language / 单种语言的 SRT 输出路径")
+    parser.add_argument("-w", "--whisper-model", default="medium",
+                        help="faster-whisper recognition model (default: medium) / 语音识别模型（默认：medium）")
+    parser.add_argument("-d", "--device", default="auto",
+                        help="Recognition device: cpu, cuda, auto (default: auto) / 识别设备（默认：auto）")
+    parser.add_argument("-t", "--translator", choices=["codex", "cursor", "api"], default="codex",
+                        help="Translation backend (default: codex) / 翻译工具（默认：codex）")
+    parser.add_argument("-m", "--codex-model",
+                        help="Codex translation model (default: Codex config) / Codex 翻译模型（默认：Codex 配置）")
+    parser.add_argument("-l", "--language", choices=["zh", "en", "both"], default="both",
+                        help="Output language: zh Chinese, en English, both bilingual (default) / 输出语言：zh 中文、en 英文、both 双语（默认）")
+    parser.add_argument("-a", "--all-languages", action="store_true",
+                        help="Generate Chinese, English and bilingual SRT files / 一次生成中文、英文和双语 SRT")
+    parser.add_argument("-u", "--api-url", default=os.getenv("SUBTITLE_API_URL", "https://api.openai.com/v1/chat/completions"),
+                        help="Translation API URL (or SUBTITLE_API_URL) / 翻译 API 地址（或环境变量 SUBTITLE_API_URL）")
+    parser.add_argument("-M", "--api-model", default=os.getenv("SUBTITLE_API_MODEL"),
+                        help="Translation API model (or SUBTITLE_API_MODEL) / 翻译 API 模型（或环境变量 SUBTITLE_API_MODEL）")
+    parser.add_argument("-b", "--batch-size", type=int, default=20,
+                        help="Translation cues per batch (default: 20) / 每批翻译条数（默认：20）")
+    parser.add_argument("-f", "--force", action="store_true",
+                        help="Overwrite existing SRT files / 覆盖已有 SRT 文件")
+    parser.add_argument("-r", "--restart-transcription", action="store_true",
+                        help="Discard saved progress and start over / 丢弃已保存进度并从头开始")
+    parser.add_argument("-j", "--json-output", action="store_true",
+                        help="Print a JSON result on stdout / 在标准输出打印 JSON 结果")
+    parser.add_argument("-e", "--json-errors", action="store_true",
+                        help="Print JSON errors on stderr / 在标准错误打印 JSON 错误")
+    parser.add_argument("-s", "--describe", action="store_true",
+                        help="Print the CLI contract as JSON and exit / 打印 CLI 的 JSON 契约并退出")
     args = parser.parse_args(argv)
+    if args.describe:
+        print(json.dumps({
+            "command": "video-to-srt",
+            "aliases": ["vts"],
+            "commands": {"generate": "Generate subtitles from VIDEO",
+                         "describe": "Print this JSON contract"},
+            "description": "Generate synchronized subtitles from a local English-language video.",
+            "arguments": {
+                "video": {"type": "path", "required": True},
+                "help": {"flag": "--help", "short_flag": "-h"},
+                "describe": {"flag": "--describe", "short_flag": "-s", "type": "boolean", "default": False},
+                "language": {"flag": "--language", "short_flag": "-l", "choices": ["zh", "en", "both"], "default": "both"},
+                "all_languages": {"flag": "--all-languages", "short_flag": "-a", "type": "boolean", "default": False},
+                "whisper_model": {"flag": "--whisper-model", "short_flag": "-w", "default": "medium"},
+                "device": {"flag": "--device", "short_flag": "-d", "choices": ["cpu", "cuda", "auto"], "default": "auto"},
+                "translator": {"flag": "--translator", "short_flag": "-t", "choices": ["codex", "cursor", "api"], "default": "codex"},
+                "codex_model": {"flag": "--codex-model", "short_flag": "-m", "default": "Codex configured default"},
+                "api_url": {"flag": "--api-url", "short_flag": "-u", "default": "SUBTITLE_API_URL or https://api.openai.com/v1/chat/completions"},
+                "api_model": {"flag": "--api-model", "short_flag": "-M", "default": "SUBTITLE_API_MODEL"},
+                "batch_size": {"flag": "--batch-size", "short_flag": "-b", "type": "integer", "default": 20},
+                "output": {"flag": "--output", "short_flag": "-o", "type": "path", "default": "derived from video stem and language"},
+                "force": {"flag": "--force", "short_flag": "-f", "type": "boolean", "default": False},
+                "restart_transcription": {"flag": "--restart-transcription", "short_flag": "-r", "type": "boolean", "default": False},
+                "json_output": {"flag": "--json-output", "short_flag": "-j", "type": "boolean", "default": False},
+                "json_errors": {"flag": "--json-errors", "short_flag": "-e", "type": "boolean", "default": False},
+            },
+            "language_modes": {
+                "zh": {"meaning": "Chinese translation", "output_suffix": ".zh.srt"},
+                "en": {"meaning": "recognized English", "output_suffix": ".en.srt"},
+                "both": {"meaning": "Chinese then English", "output_suffix": ".bilingual.srt"},
+                "all_languages": ["zh", "en", "both"],
+            },
+            "progress": "stderr",
+            "success_stdout": {"default": "output path per line", "json": "JSON object with status, video, outputs, cue_count, languages"},
+            "error_json_stderr": {"flag": "--json-errors", "shape": {"status": "error", "error": "message"}},
+            "progress_stderr": "human-readable progress lines",
+            "checkpoint": {"path_pattern": "<video-stem>.video-to-srt.json",
+                           "saved_after": ["each transcription window", "each translation batch"],
+                           "resume": "automatic when video and recognition settings match"},
+            "exit_codes": {"0": "success", "1": "processing error", "2": "argument or configuration error"},
+        }, ensure_ascii=False))
+        return 0
+    if args.video is None:
+        _argument_error(parser, "必须提供视频文件路径", json_errors)
     languages = ["zh", "en", "both"] if args.all_languages else [args.language]
     destinations = ([args.output] if args.output else
                     [output_path(args.video, language) for language in languages])
     if not args.video.is_file():
-        parser.error(f"视频不存在：{args.video}")
+        _argument_error(parser, f"视频不存在：{args.video}", json_errors)
     existing = [path for path in destinations if path.exists()]
-    if existing and not args.force:
-        parser.error(f"输出已存在：{', '.join(map(str, existing))}；如需覆盖，使用 --force")
+    resume_checkpoint_exists = checkpoint_path(args.video).exists() and not args.restart_transcription
+    if existing and not args.force and not resume_checkpoint_exists:
+        _argument_error(parser, f"输出已存在：{', '.join(map(str, existing))}；如需覆盖，使用 --force", json_errors)
     if args.translator == "api" and (not os.getenv("SUBTITLE_API_KEY") or not args.api_model):
-        parser.error("需要设置 SUBTITLE_API_KEY 和 SUBTITLE_API_MODEL（或传入 --api-model）")
+        _argument_error(parser, "需要设置 SUBTITLE_API_KEY 和 SUBTITLE_API_MODEL（或传入 --api-model）", json_errors)
     if args.translator != "api" and not shutil.which("codex" if args.translator == "codex" else "agent"):
-        parser.error(f"找不到 {args.translator} 命令，请先安装并登录")
+        _argument_error(parser, f"找不到 {args.translator} 命令，请先安装并登录", json_errors)
     if args.batch_size < 1:
-        parser.error("--batch-size 必须大于 0")
+        _argument_error(parser, "--batch-size 必须大于 0", json_errors)
+    if args.all_languages and args.output:
+        _argument_error(parser, "--output 不能与 --all-languages 一起使用；三个文件会按语言自动命名", json_errors)
     try:
-        cues = transcribe(args.video, args.whisper_model, args.device)
+        saved_checkpoint = checkpoint_path(args.video)
+        if args.restart_transcription and saved_checkpoint.exists():
+            saved_checkpoint.unlink()
+        translation_identity = {
+            "translator": args.translator,
+            "model": (args.codex_model if args.translator == "codex" else
+                      args.api_model if args.translator == "api" else None),
+            "api_url": args.api_url if args.translator == "api" else None,
+        }
+        checkpoint = load_checkpoint(saved_checkpoint, args.video, args.whisper_model,
+                                     args.device, translation_identity)
+        if checkpoint["next_chunk"]:
+            print(f"检测到检查点，将从约 {checkpoint['next_chunk'] * 60} 秒处继续转写。",
+                  file=sys.stderr)
+        cues = transcribe(args.video, args.whisper_model, args.device,
+                          checkpoint=checkpoint, checkpoint_file=saved_checkpoint)
         if not cues:
             raise ValueError("未识别到英语语音")
         if any(language in {"zh", "both"} for language in languages):
-            for start in range(0, len(cues), args.batch_size):
-                batch = cues[start:start + args.batch_size]
-                if args.translator == "api":
-                    translations = translate_batch([cue.english for cue in batch], args.api_url,
-                                                   os.environ["SUBTITLE_API_KEY"], args.api_model)
-                else:
-                    with tempfile.TemporaryDirectory() as directory:
-                        translations = translate_with_agent([cue.english for cue in batch],
-                                                            args.translator, Path(directory),
-                                                            model=args.codex_model if args.translator == "codex" else None)
-                for cue, chinese in zip(batch, translations):
-                    cue.chinese = chinese
-                print(f"已翻译 {start + len(batch)}/{len(cues)} 条", file=sys.stderr)
+            translate_cues(cues, args.translator, args.batch_size, api_url=args.api_url,
+                           api_key=os.getenv("SUBTITLE_API_KEY"), api_model=args.api_model,
+                           model=args.codex_model if args.translator == "codex" else None,
+                           checkpoint_file=saved_checkpoint, checkpoint=checkpoint)
         completed = []
         for language, destination in zip(languages, destinations):
             destination.parent.mkdir(parents=True, exist_ok=True)
@@ -266,15 +571,38 @@ def main(argv: list[str] | None = None) -> int:
                                              suffix=".srt", delete=False) as temporary:
                 temporary.write(format_srt(cues, language))
                 temporary_path = Path(temporary.name)
+            checked_srt, overlap_count = merge_overlapping_srt(
+                temporary_path.read_text(encoding="utf-8"), language)
+            if overlap_count:
+                temporary_path.write_text(checked_srt, encoding="utf-8")
+            print(f"已检查 {language} 字幕时间段，合并 {overlap_count} 处重叠。",
+                  file=sys.stderr)
             temporary_path.replace(destination)
             completed.append(destination)
-        for path in completed:
-            print(path)
+        saved_checkpoint.unlink(missing_ok=True)
+        if args.json_output:
+            print(json.dumps({"status": "success", "video": str(args.video),
+                              "outputs": [str(path) for path in completed],
+                              "cue_count": len(cues), "languages": languages}, ensure_ascii=False))
+        else:
+            for path in completed:
+                print(path)
         return 0
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired,
             ValueError, KeyError, ImportError) as exc:
-        print(f"生成失败：{exc}", file=sys.stderr)
+        if args.json_output or json_errors:
+            print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False),
+                  file=sys.stderr if json_errors else sys.stdout)
+        else:
+            print(f"生成失败：{exc}", file=sys.stderr)
         return 1
+
+
+def _argument_error(parser: argparse.ArgumentParser, message: str, json_errors: bool) -> None:
+    if json_errors:
+        print(json.dumps({"status": "error", "error": message}, ensure_ascii=False), file=sys.stderr)
+        raise SystemExit(2)
+    parser.error(message)
 
 
 if __name__ == "__main__":

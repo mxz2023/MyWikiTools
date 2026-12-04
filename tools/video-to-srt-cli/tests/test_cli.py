@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from video_zh_srt.cli import Cue, format_srt, output_path, parse_translation, translate_with_agent, transcribe_chunks, segment_to_cues, subtitle_end, normalize_cues
+from video_zh_srt.cli import Cue, format_srt, merge_overlapping_srt, output_path, parse_translation, translate_with_agent, transcribe_chunks, segment_to_cues, subtitle_end, normalize_cues
 
 
 def test_output_path_keeps_video_stem(tmp_path):
@@ -18,6 +18,59 @@ def test_all_language_output_paths_are_distinct(tmp_path):
         "sample.zh.srt", "sample.en.srt", "sample.bilingual.srt"]
 
 
+def test_json_result_contains_output_paths_and_counts(capsys, tmp_path, monkeypatch):
+    import json
+    from video_zh_srt.cli import main
+
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    monkeypatch.setattr("video_zh_srt.cli.transcribe", lambda *args, **kwargs: [Cue(0, 1, "hello", "你好")])
+    code = main([str(video), "--language", "en", "--json-output"])
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "success"
+    assert result["outputs"] == [str(tmp_path / "clip.en.srt")]
+    assert result["cue_count"] == 1
+
+
+def test_describe_emits_machine_readable_contract(capsys):
+    import json
+    from video_zh_srt.cli import main
+
+    assert main(["--describe"]) == 0
+    contract = json.loads(capsys.readouterr().out)
+    assert contract["command"] == "video-to-srt"
+    assert contract["aliases"] == ["vts"]
+    assert contract["language_modes"]["zh"]["output_suffix"] == ".zh.srt"
+    assert contract["language_modes"]["both"]["output_suffix"] == ".bilingual.srt"
+    assert contract["arguments"]["json_errors"]["flag"] == "--json-errors"
+    assert contract["arguments"]["language"]["short_flag"] == "-l"
+
+
+def test_json_errors_reports_validation_error(capsys, tmp_path):
+    import json
+    from video_zh_srt.cli import main
+
+    with pytest.raises(SystemExit) as exc:
+        main([str(tmp_path / "missing.mp4"), "-e"])
+    captured = capsys.readouterr()
+    assert exc.value.code == 2
+    assert json.loads(captured.err)["status"] == "error"
+    assert captured.out == ""
+
+
+def test_all_languages_rejects_single_output_override(capsys, tmp_path):
+    import json
+    from video_zh_srt.cli import main
+
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    with pytest.raises(SystemExit) as exc:
+        main([str(video), "-a", "-o", str(tmp_path / "out.srt"), "-e"])
+    assert exc.value.code == 2
+    assert "不能与 --all-languages" in json.loads(capsys.readouterr().err)["error"]
+
+
 def test_srt_uses_original_times_and_bilingual_text():
     cues = [Cue(1.235, 3.5, "Hello", "你好"), Cue(4, 5, "Bye", "再见")]
     assert format_srt(cues, "both") == (
@@ -28,6 +81,33 @@ def test_srt_uses_original_times_and_bilingual_text():
     assert format_srt(cues, "zh").splitlines()[2] == "你好"
 
 
+def test_srt_postcheck_merges_overlapping_bilingual_entries():
+    cues = [Cue(890.84, 891.2, "It's okay.", "没关系。"),
+            Cue(891.48, 891.6, "too easy", "太轻松了"),
+            Cue(891.5, 894.56, "Jesus, Jesus help us.", "耶稣，耶稣，救救我们。")]
+    merged, count = merge_overlapping_srt(format_srt(cues), "both")
+    assert count == 2
+    assert merged.count(" --> ") == 1
+    assert merged.splitlines()[2:] == [
+        "没关系。太轻松了，耶稣，耶稣，救救我们。",
+        "It's okay. too easy, Jesus, Jesus help us."]
+
+
+def test_srt_postcheck_separates_fragments_without_punctuation():
+    cues = [Cue(0, 1, "first", "第一段"), Cue(1, 2, "second", "第二段")]
+    merged, count = merge_overlapping_srt(format_srt(cues), "both")
+    assert count == 1
+    assert merged.splitlines()[2:] == ["第一段，第二段", "first, second"]
+
+
+def test_srt_postcheck_preserves_nonoverlapping_entries():
+    cues = [Cue(0, 1, "Hello", "你好"), Cue(4, 5, "Bye", "再见")]
+    original = format_srt(cues, "en")
+    checked, count = merge_overlapping_srt(original, "en")
+    assert count == 0
+    assert checked == original
+
+
 def test_translation_rejects_missing_items():
     with pytest.raises(ValueError, match="数量"):
         parse_translation('{"translations":["你好"]}', 2)
@@ -35,6 +115,76 @@ def test_translation_rejects_missing_items():
 
 def test_translation_accepts_fenced_json():
     assert parse_translation('```json\n{"translations":["你好"]}\n```', 1) == ["你好"]
+
+
+def test_translation_batch_splits_and_retries_malformed_response(tmp_path, monkeypatch):
+    from video_zh_srt.cli import translate_with_retry
+
+    calls = []
+
+    def fake_translate(lines, agent, directory, model=None):
+        calls.append(lines)
+        if len(lines) > 1:
+            raise ValueError("翻译条目数量与英文字幕数量不一致")
+        return [f"译:{lines[0]}"]
+
+    monkeypatch.setattr("video_zh_srt.cli.translate_with_agent", fake_translate)
+    assert translate_with_retry(["one", "two", "three", "four"], "codex", tmp_path,
+                                batch_label="2") == ["译:one", "译:two", "译:three", "译:four"]
+    assert calls == [["one", "two", "three", "four"], ["one", "two"], ["one"],
+                     ["two"], ["three", "four"], ["three"], ["four"]]
+
+
+def test_translation_single_item_error_identifies_batch_and_source(tmp_path, monkeypatch):
+    from video_zh_srt.cli import translate_with_retry
+
+    def fake_translate(*args, **kwargs):
+        raise ValueError("JSON 输出无效")
+
+    monkeypatch.setattr("video_zh_srt.cli.translate_with_agent", fake_translate)
+    with pytest.raises(ValueError, match=r"批次 3.*英文原文：hello"):
+        translate_with_retry(["hello"], "codex", tmp_path, batch_label="3")
+
+
+def test_transcription_checkpoint_resumes_at_next_window(tmp_path):
+    import json
+    import numpy as np
+    from types import SimpleNamespace
+    from video_zh_srt.cli import transcribe_chunks
+
+    class Model:
+        def __init__(self):
+            self.calls = 0
+
+        def transcribe(self, audio, **kwargs):
+            self.calls += 1
+            return iter([SimpleNamespace(start=0, end=1, text=" resumed", words=[
+                SimpleNamespace(start=0, end=1, word=" resumed")])]), None
+
+    checkpoint_file = tmp_path / "clip.video-to-srt.json"
+    checkpoint = {"version": 1, "identity": {}, "cues": [
+        {"start": 1.0, "end": 2.0, "english": "first", "chinese": ""}],
+        "next_chunk": 1, "transcription_complete": False}
+    model = Model()
+    result = transcribe_chunks(model, np.zeros(12 * 16000, dtype=np.float32),
+                               window_seconds=6, context_seconds=0, rescue_vad=False,
+                               checkpoint=checkpoint, checkpoint_file=checkpoint_file)
+    assert model.calls == 1
+    assert [cue.english for cue in result] == ["first", "resumed"]
+    saved = json.loads(checkpoint_file.read_text(encoding="utf-8"))
+    assert saved["transcription_complete"] is True
+    assert saved["next_chunk"] == 2
+
+
+def test_checkpoint_rejects_changed_video_or_model(tmp_path):
+    from video_zh_srt.cli import checkpoint_path, load_checkpoint
+
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video")
+    saved = load_checkpoint(checkpoint_path(video), video, "medium", "auto")
+    checkpoint_path(video).write_text(__import__("json").dumps(saved), encoding="utf-8")
+    with pytest.raises(ValueError, match="不匹配"):
+        load_checkpoint(checkpoint_path(video), video, "large", "auto")
 
 
 def test_codex_translation_uses_read_only_and_result_file(tmp_path, monkeypatch):
