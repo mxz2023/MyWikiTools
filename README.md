@@ -16,6 +16,7 @@ Monorepo of small **CLI tools** (each installable with **pipx**). Agent **Skills
 | Vehicle Restriction | `vehicle-restriction` | [`tools/vehicle-restriction-cli/`](tools/vehicle-restriction-cli/) | [README](tools/vehicle-restriction-cli/README.md) |
 | iOS app sync (iCTRL) | `ias`, `ictrl-app-sync` | [`tools/ictrl-app-sync/`](tools/ictrl-app-sync/) | [README](tools/ictrl-app-sync/README.zh.md) |
 | Agent Feishu outbound (FNP) | `fnotify`, `feishu-notify` | [`tools/feishu-notify-cli/`](tools/feishu-notify-cli/) | [README](tools/feishu-notify-cli/README.md) |
+| English video to Chinese subtitles | `video-to-srt` | [`tools/video-to-srt-cli/`](tools/video-to-srt-cli/) | [README](tools/video-to-srt-cli/README.md) |
 
 **Install Garmin CLI** (from a clone):
 

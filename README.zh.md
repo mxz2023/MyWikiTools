@@ -16,6 +16,7 @@
 | 汽车尾号限行 | `vehicle-restriction` | [`tools/vehicle-restriction-cli/`](tools/vehicle-restriction-cli/) | [README](tools/vehicle-restriction-cli/README.md) |
 | iOS App 数据同步（iCTRL） | `ias`、`ictrl-app-sync` | [`tools/ictrl-app-sync/`](tools/ictrl-app-sync/) | [README](tools/ictrl-app-sync/README.zh.md) |
 | Agent 飞书出站（FNP） | `fnotify`、`feishu-notify` | [`tools/feishu-notify-cli/`](tools/feishu-notify-cli/) | [README](tools/feishu-notify-cli/README.zh.md) |
+| 英语视频中文字幕 | `video-to-srt` | [`tools/video-to-srt-cli/`](tools/video-to-srt-cli/) | [README](tools/video-to-srt-cli/README.zh.md) |
 
 **安装 Garmin CLI**（已克隆仓库）：
 
