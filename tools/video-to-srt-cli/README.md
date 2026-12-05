@@ -25,9 +25,9 @@ video-to-srt '/path/to/videos'
 Select output language with `--language` (`both` is the default):
 
 ```bash
-video-to-srt --language zh video.mp4    # <library>/zh.srt
-video-to-srt --language en video.mp4    # <library>/en.srt
-video-to-srt --language both video.mp4  # <library>/bilingual.srt
+video-to-srt --language zh video.mp4    # <library>/video.medium.zh.srt
+video-to-srt --language en video.mp4    # <library>/video.medium.en.srt
+video-to-srt --language both video.mp4  # <library>/video.medium.bilingual.srt
 ```
 
 English-only mode skips translation. Chinese and bilingual modes translate recognized English cues.
@@ -38,27 +38,27 @@ Generate all three files in one transcription and translation run:
 video-to-srt --all-languages video.mp4
 ```
 
-This writes `zh.srt`, `en.srt`, and `bilingual.srt` under that video's file name.
+This writes `<name>.<model>.zh.srt`, `<name>.<model>.en.srt`, and `<name>.<model>.bilingual.srt` under that video's file name, so a player menu can tell the video and model apart.
 
 ## Finished subtitles
 
-Finished subtitles go to `~/MyResource` unless `VIDEO_TO_SRT_LIBRARY` is set. That folder contains only `.srt` files. One video's subtitles are grouped by its file name, with a subdirectory per recognition model:
+Finished subtitles go to `~/MyResource/字幕` unless `VIDEO_TO_SRT_LIBRARY` is set. That folder contains only `.srt` files. The first time a file's content is seen, its name becomes the file title and stays there:
 
 ```text
-~/MyResource/video/medium/zh.srt
-~/MyResource/video/medium/en.srt
-~/MyResource/video/medium/bilingual.srt
+~/MyResource/字幕/video.medium.zh.srt
+~/MyResource/字幕/video.medium.en.srt
+~/MyResource/字幕/video.medium.bilingual.srt
 ```
 
-The folder name leaves off the extension. If that name is already used, the next video gets `video-2`, then `video-3`. Running the same video again keeps its original folder.
+If that title is already used by different content, the next one gets `video-2`, then `video-3`. Renaming or copying the video does not create another subtitle.
 
-If that file name already has every requested language, transcription and translation are skipped. A copy with another file name gets its own folder, but the same bytes are not recognized again. A missing language is translated from the cached English cues. Changing `--device` does not redo a finished result. `--force` overwrites and transcribes again.
+If this content already has every requested language, transcription and translation are skipped. A missing language is translated from the cached English cues. Changing `--device` does not redo a finished result. `--force` overwrites and transcribes again.
 
-`-o` is only for one file and one language, and writes that extra path. Directory mode rejects `-o`. In a directory, one failure does not stop the remaining files. The exit code is `1` if any file failed, and `0` if every file succeeded or was skipped.
+`-o` is only for one file and one language, and writes that extra path. Directory mode rejects `-o`. Different videos are transcribed at the same time, up to 4 by default; change that with `--workers`. Each progress line starts with the video file name, for example `a.mp4 已转写 60/120 秒`. When a file finishes, its line reports how long that run took, for example `a.mp4 转写完成，用时 3 分 12 秒`. On a terminal that duration is cyan. Piped output and `NO_COLOR` stay plain. Identical contents are still transcribed once. One failure does not stop the remaining files. The exit code is `1` if any file failed, and `0` if every file succeeded or was skipped.
 
 ## Transcription progress
 
-Progress files live in `~/.cache/video-to-srt/<sha256>/<whisper-model>/`. Set `VIDEO_TO_SRT_CACHE` to move that directory. `checkpoint.json` stores an unfinished run and is deleted after the SRT files are written. `cues.json` keeps the recognized and translated cues so the same bytes can be reused. Both are saved after each 60-second window and each translation batch. The checkpoint identity is the file hash, size, whisper model, and device. A device mismatch on an unfinished checkpoint is still an error. `--restart-transcription` discards an unfinished checkpoint. `--force` starts over even when finished subtitles already exist. Ctrl+C stops at the current video, skips the rest of a directory, and prints a short notice that the next run can continue. The exit code is `130`.
+Progress files live in `~/.cache/video-to-srt/<sha256>/<whisper-model>/`. Set `VIDEO_TO_SRT_CACHE` to move that directory. `checkpoint.json` stores an unfinished run and is deleted after the SRT files are written. `cues.json` keeps the recognized and translated cues so the same bytes can be reused. Both are saved after each 60-second window and each translation batch. The checkpoint identity is the file hash, size, whisper model, and device. A device mismatch on an unfinished checkpoint is still an error. `--restart-transcription` discards an unfinished checkpoint. `--force` starts over even when finished subtitles already exist. One Ctrl+C stops videos that have not started. If a file hash, the current short slice, or a translation command is in progress, that step ends, then the command prints a short notice that the next run can continue. A translation command stopped by that Ctrl+C is not reported as a failure. It does not print a traceback. A second Ctrl+C exits immediately. The exit code is `130`.
 
 ```bash
 video-to-srt --all-languages --codex-model gpt-6-luna /path/to/video.mp4
@@ -66,7 +66,7 @@ video-to-srt --all-languages --codex-model gpt-6-luna /path/to/video.mp4
 
 A corrupt checkpoint, or one that does not match the content, model, and device, is kept and reported. Use `--restart-transcription` to discard it and start over. `--force` redoes finished subtitles and is not a repair for a corrupt checkpoint.
 
-Use `--translator cursor` with a signed-in Cursor CLI. The optional `--translator api` mode requires `SUBTITLE_API_KEY` and `SUBTITLE_API_MODEL`, and accepts `SUBTITLE_API_URL` for compatible endpoints. The default bilingual file is `bilingual.srt` in the library. Use `-o` for one video and `--force` to overwrite a finished result. See [中文说明](README.zh.md).
+Use `--translator cursor` with a signed-in Cursor CLI. The optional `--translator api` mode requires `SUBTITLE_API_KEY` and `SUBTITLE_API_MODEL`, and accepts `SUBTITLE_API_URL` for compatible endpoints. The default bilingual file is `<name>.<model>.bilingual.srt` in the library. An older `bilingual.srt` or `<name>.bilingual.srt` is renamed to that on the next run. Use `-o` for one video and `--force` to overwrite a finished result. See [中文说明](README.zh.md).
 
 ## Agent / Skill integration
 

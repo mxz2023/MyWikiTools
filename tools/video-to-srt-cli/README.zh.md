@@ -38,9 +38,9 @@ video-to-srt '/path/to/videos'
 通过 `--language` 选择输出语言；默认 `both`：
 
 ```bash
-video-to-srt --language zh '/path/to/video.mp4'    # 库里的 zh.srt
-video-to-srt --language en '/path/to/video.mp4'    # 库里的 en.srt
-video-to-srt --language both '/path/to/video.mp4'  # 库里的 bilingual.srt
+video-to-srt --language zh '/path/to/video.mp4'    # 库里的 video.medium.zh.srt
+video-to-srt --language en '/path/to/video.mp4'    # 库里的 video.medium.en.srt
+video-to-srt --language both '/path/to/video.mp4'  # 库里的 video.medium.bilingual.srt
 ```
 
 英文模式不调用 Codex 或 Cursor 翻译。中文和双语模式会将识别出的英文字幕翻译为中文。
@@ -51,29 +51,29 @@ video-to-srt --language both '/path/to/video.mp4'  # 库里的 bilingual.srt
 video-to-srt --all-languages '/path/to/video.mp4'
 ```
 
-会在该视频文件名的目录里写出 `zh.srt`、`en.srt` 和 `bilingual.srt`。只转写一次，中文翻译也只运行一轮。
+会在 `字幕` 目录里写出 `作品名.模型.zh.srt`、`作品名.模型.en.srt` 和 `作品名.模型.bilingual.srt`。播放器菜单只显示文件名，所以能分清作品和模型。只转写一次，中文翻译也只运行一轮。
 
 ## 成品字幕
 
 默认目录是 `~/MyResource`。要用别的目录，设置环境变量 `VIDEO_TO_SRT_LIBRARY`。这里只放成品 `.srt`，不放过程记录。
 
-同一个视频的多份字幕按文件名收在一起，识别模型再分一层，避免换模型时盖掉原来的结果：
+所有成品字幕都放在同一个目录。文件名是「第一次见到的作品名.模型.语言.srt」：
 
 ```text
-~/MyResource/偷情1/medium/zh.srt
-~/MyResource/偷情1/medium/en.srt
-~/MyResource/偷情1/medium/bilingual.srt
+~/MyResource/字幕/偷情1.medium.zh.srt
+~/MyResource/字幕/偷情1.medium.en.srt
+~/MyResource/字幕/偷情1.medium.bilingual.srt
 ```
 
-目录名不带扩展名。已经有同名目录时，后来的用 `偷情1-2`、`偷情1-3`，依次往后排。同一个视频再次运行仍用原来的目录。
+同一内容改名、复制都用这一份，不再另存。内容不同但名字撞车时，后来的用 `偷情1-2`。以前散落在各自目录里的字幕，下次运行会挪进 `字幕`，不会重新转写。
 
-这个文件名目录里，这次要的语言字幕都已经在：不再转写、不再翻译。复制出来的另一个文件名会各自再写一套字幕，但内容相同就不再识别。还缺某种语言时，用缓存里的英文台词补翻译。已经做完的结果，换 `--device` 再跑也会跳过。要重做，加 `--force`。
+这一份里，这次要的语言都已经在：不再转写、不再翻译。还缺某种语言时，用缓存里的英文台词补翻译。已经做完的结果，换 `--device` 再跑也会跳过。要重做，加 `--force`。
 
-`-o` 只能用于一个视频、一种语言，会额外写出你指定的那一个文件。文件夹模式不能加 `-o`。文件夹里某一个失败，后面的还会继续。有失败时退出码是 `1`；全部成功或跳过则是 `0`。
+`-o` 只能用于一个视频、一种语言，会额外写出你指定的那一个文件。文件夹模式不能加 `-o`。文件夹里某一个失败，后面的还会继续。内容不同的视频会同时转写，默认最多 4 路；可用 `--workers` 调整。每一路进度都会带上视频文件名，例如 `a.mp4 已转写 60/120 秒`。一个文件做完后会写出这一次用了多久，例如 `a.mp4 转写完成，用时 3 分 12 秒`。终端里这段用时是青色；输出被重定向，或设置了 `NO_COLOR` 时不加颜色。内容相同的文件仍只转写一次。有失败时退出码是 `1`；全部成功或跳过则是 `0`。
 
 ## 转写过程
 
-过程文件在 `~/.cache/video-to-srt/<文件哈希>/<识别模型>/`。设置 `VIDEO_TO_SRT_CACHE` 可改这个目录。`checkpoint.json` 记下做到一半的进度，字幕写完后删除。`cues.json` 留下识别和翻译结果，供相同内容下次直接使用。每完成一个 60 秒转写窗口、每完成一个翻译批次都会保存。检查点认的是文件哈希、大小、识别模型和设备。没做完时换了设备，仍然会报错。`--restart-transcription` 丢掉未完成的检查点。已经做完的字幕要重做，用 `--force`。按 Ctrl+C 会停在当前视频，不再往下处理，并提示可以下次接着做，不会打出一长串报错。退出码是 `130`。
+过程文件在 `~/.cache/video-to-srt/<文件哈希>/<识别模型>/`。设置 `VIDEO_TO_SRT_CACHE` 可改这个目录。`checkpoint.json` 记下做到一半的进度，字幕写完后删除。`cues.json` 留下识别和翻译结果，供相同内容下次直接使用。每完成一个 60 秒转写窗口、每完成一个翻译批次都会保存。检查点认的是文件哈希、大小、识别模型和设备。没做完时换了设备，仍然会报错。`--restart-transcription` 丢掉未完成的检查点。已经做完的字幕要重做，用 `--force`。按一次 Ctrl+C 会停掉还没开始的视频。正在计算文件内容、转写当前这一小段，或等待翻译命令时，会等这一步结束再退出，并提示下次可以接着做。翻译命令被这次中断关掉，不算生成失败，也不会打出报错。再按一次会立刻退出。退出码是 `130`。
 
 ```bash
 video-to-srt --all-languages --codex-model gpt-6-luna '/path/to/video.mp4'
@@ -105,7 +105,7 @@ video-to-srt --language both --json-output '/path/to/video.mp4'
 
 `--all-languages` 会自动生成三个不同文件，不能与 `--output` 同时使用。单个视频、单种语言时可用 `-o` 指定一个输出文件。文件夹不能加 `-o`。已经入库的结果默认跳过；确实要重做再传 `--force`，并先确认可以覆盖。
 
-默认识别模型是 `medium`，可用 `--whisper-model` 调整，`--device cpu` 强制 CPU。双语字幕文件名是 `bilingual.srt`。
+默认识别模型是 `medium`，可用 `--whisper-model` 调整，`--device cpu` 强制 CPU。双语字幕文件名是 `视频名.模型.bilingual.srt`。
 
 音频识别在本机运行；字幕文本会发送到所选 Codex、Cursor 或 API 服务，请按视频隐私要求选择。Codex 调用在临时目录以只读模式运行；Cursor 调用使用 Ask 模式。长视频会分批调用，可能消耗订阅额度。
 

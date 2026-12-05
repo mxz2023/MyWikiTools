@@ -3,10 +3,31 @@ from pathlib import Path
 import pytest
 
 from video_to_srt_cli.cli import (
-    VIDEO_EXTENSIONS, Cue, format_srt, iter_videos, library_root, library_srt_path,
-    merge_overlapping_srt, parse_translation, translate_with_agent, transcribe_chunks,
-    segment_to_cues, subtitle_end, normalize_cues, video_fingerprint,
+    VIDEO_EXTENSIONS, Cue, colorize, format_duration, format_srt, iter_videos,
+    library_root, library_srt_path, merge_overlapping_srt, parse_translation,
+    translate_with_agent, transcribe_chunks, segment_to_cues, subtitle_end,
+    normalize_cues, video_fingerprint,
 )
+
+
+def test_duration_is_cyan_on_a_terminal(monkeypatch):
+    import sys
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
+    assert colorize("3 分 12 秒") == "\033[1;36m3 分 12 秒\033[0m"
+
+
+def test_duration_stays_plain_without_a_terminal(monkeypatch):
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert colorize("3 分 12 秒") == "3 分 12 秒"
+
+
+def test_format_duration_uses_hours_minutes_and_seconds():
+    assert format_duration(0.4) == "不到 1 秒"
+    assert format_duration(45) == "45 秒"
+    assert format_duration(192) == "3 分 12 秒"
+    assert format_duration(3600) == "1 小时"
+    assert format_duration(3665) == "1 小时 1 分 5 秒"
 
 
 def use_library(monkeypatch, tmp_path):
@@ -22,10 +43,38 @@ def test_library_output_paths_use_file_name_and_model(tmp_path):
     video.write_bytes(b"same-video")
     library = tmp_path / "library"
     assert library_srt_path(library, video, "medium", "zh") == (
-        library / "偷情1" / "medium" / "zh.srt")
-    assert library_srt_path(library, video, "medium", "en").name == "en.srt"
-    assert library_srt_path(library, video, "medium", "both").name == "bilingual.srt"
-    assert library_srt_path(library, video, "large", "en").parent.name == "large"
+        library / "字幕" / "偷情1.medium.zh.srt")
+    assert library_srt_path(library, video, "medium", "en").name == "偷情1.medium.en.srt"
+    assert library_srt_path(library, video, "medium", "both").name == "偷情1.medium.bilingual.srt"
+    assert library_srt_path(library, video, "large", "both").name == "偷情1.large.bilingual.srt"
+    assert library_srt_path(library, video, "large", "en").parent == library / "字幕"
+
+
+def test_plain_srt_name_is_renamed_to_include_the_video(capsys, tmp_path, monkeypatch):
+    import json
+    from video_to_srt_cli.cli import main, output_names_path
+
+    library = use_library(monkeypatch, tmp_path)
+    video = tmp_path / "偷情1.mp4"
+    video.write_bytes(b"video-bytes")
+    folder = library / "偷情1" / "medium"
+    folder.mkdir(parents=True)
+    (folder / "bilingual.srt").write_text("old-subtitle", encoding="utf-8")
+    fingerprint = video_fingerprint(video)
+    output_names_path(fingerprint).parent.mkdir(parents=True, exist_ok=True)
+    output_names_path(fingerprint).write_text(json.dumps({
+        "version": 1, "dirs": {str(video.resolve()): "偷情1"},
+    }), encoding="utf-8")
+
+    def fail_if_called(*args, **kwargs):
+        raise AssertionError("不应重新转写")
+
+    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fail_if_called)
+    assert main([str(video), "--language", "both"]) == 0
+    assert (library / "字幕" / "偷情1.medium.bilingual.srt").read_text(encoding="utf-8") == "old-subtitle"
+    assert not (folder / "bilingual.srt").exists()
+    assert not folder.exists()
+    assert "已转写，跳过" in capsys.readouterr().err
 
 
 def test_duplicate_stem_appends_a_number(capsys, tmp_path, monkeypatch):
@@ -41,14 +90,14 @@ def test_duplicate_stem_appends_a_number(capsys, tmp_path, monkeypatch):
     second.write_bytes(b"second-video")
     monkeypatch.setattr("video_to_srt_cli.cli.transcribe",
                         lambda *args, **kwargs: [Cue(0, 1, "hello", "你好")])
-    assert main([str(tmp_path), "--language", "en"]) == 0
-    assert (library / "clip" / "medium" / "en.srt").is_file()
-    assert (library / "clip-2" / "medium" / "en.srt").is_file()
+    assert main([str(tmp_path), "--language", "en", "--workers", "1"]) == 0
+    assert (library / "字幕" / "clip.medium.en.srt").is_file()
+    assert (library / "字幕" / "clip-2.medium.en.srt").is_file()
     capsys.readouterr()
     assert main([str(second), "--language", "en", "--json-output"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "skipped"
-    assert result["outputs"] == [str((library / "clip-2" / "medium" / "en.srt").resolve())]
+    assert result["outputs"] == [str((library / "字幕" / "clip-2.medium.en.srt").resolve())]
 
 
 def test_all_language_output_paths_are_distinct(tmp_path):
@@ -57,7 +106,7 @@ def test_all_language_output_paths_are_distinct(tmp_path):
     library = tmp_path / "library"
     names = [library_srt_path(library, video, "medium", lang).name
              for lang in ("zh", "en", "both")]
-    assert names == ["zh.srt", "en.srt", "bilingual.srt"]
+    assert names == ["sample.medium.zh.srt", "sample.medium.en.srt", "sample.medium.bilingual.srt"]
     assert len(set(names)) == 3
 
 
@@ -97,8 +146,8 @@ def test_describe_emits_machine_readable_contract(capsys):
     contract = json.loads(capsys.readouterr().out)
     assert contract["command"] == "video-to-srt"
     assert contract["aliases"] == ["vts"]
-    assert contract["language_modes"]["zh"]["filename"] == "zh.srt"
-    assert contract["language_modes"]["both"]["filename"] == "bilingual.srt"
+    assert contract["language_modes"]["zh"]["filename"] == "<stem>.<whisper-model>.zh.srt"
+    assert contract["language_modes"]["both"]["filename"] == "<stem>.<whisper-model>.bilingual.srt"
     assert ".mkv" in contract["input"]["extensions"]
     assert contract["library"]["root"] == "~/MyResource"
     assert contract["cache"]["root"] == "~/.cache/video-to-srt"
@@ -277,6 +326,34 @@ def test_cursor_translation_reads_final_result(tmp_path, monkeypatch):
     assert translate_with_agent(["Hello"], "cursor", tmp_path) == ["你好"]
 
 
+def test_stop_request_finishes_the_current_slice_only():
+    from types import SimpleNamespace
+    import numpy as np
+    from video_to_srt_cli import cli
+    from video_to_srt_cli.cli import StopRequested, transcribe_chunks
+
+    class Model:
+        calls = 0
+
+        def transcribe(self, audio, **kwargs):
+            self.calls += 1
+            cli._STOP.set()
+            return iter([SimpleNamespace(start=0, end=1, text="hello")]), None
+
+    model = Model()
+    try:
+        transcribe_chunks(model, np.zeros(130 * 16000, dtype=np.float32),
+                          window_seconds=60, context_seconds=0, rescue_vad=False)
+    except StopRequested:
+        stopped = True
+    else:
+        stopped = False
+    finally:
+        cli._STOP.clear()
+    assert stopped
+    assert model.calls == 1
+
+
 def test_chunk_transcription_keeps_absolute_times_and_deduplicates_overlap():
     from types import SimpleNamespace
     import numpy as np
@@ -391,7 +468,8 @@ def test_transcribe_uses_home_model_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=load_model))
     monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace(fromfile=lambda *a, **kw: [], float32="float32"))
-    monkeypatch.setattr(cli.subprocess, "run", lambda *a, **kw: None)
+    monkeypatch.setattr(cli.subprocess, "run",
+                        lambda *a, **kw: SimpleNamespace(check_returncode=lambda: None))
     monkeypatch.setattr(cli, "transcribe_chunks", lambda *a, **kw: [])
 
     cli.transcribe(tmp_path / "video.mp4", "medium", "cpu")
@@ -440,15 +518,14 @@ def test_identical_bytes_are_transcribed_once(capsys, tmp_path, monkeypatch):
     assert main([str(root), "--language", "en", "--json-output"]) == 0
     captured = capsys.readouterr()
     result = json.loads(captured.out)
-    assert [item["status"] for item in result["results"]] == ["success", "success"]
-    assert result["results"][0]["outputs"] == [
-        str(library_srt_path(library, first, "medium", "en").resolve())]
-    assert result["results"][1]["outputs"] == [
-        str(library_srt_path(library, second, "medium", "en").resolve())]
-    assert "跳过识别" in captured.err
+    shared = library_srt_path(library, first, "medium", "en").resolve()
+    assert [item["status"] for item in result["results"]] == ["success", "skipped"]
+    assert result["results"][0]["outputs"] == [str(shared)]
+    assert result["results"][1]["outputs"] == [str(shared)]
+    assert "跳过识别" not in captured.err
     assert len(calls) == 1
     assert sorted(path.relative_to(library).as_posix() for path in library.rglob("*.srt")) == [
-        "one/medium/en.srt", "two/medium/en.srt"]
+        "字幕/one.medium.en.srt"]
     assert not list(library.rglob("*.json"))
     assert not list(root.rglob("*.srt"))
 
@@ -458,7 +535,27 @@ def test_identical_bytes_are_transcribed_once(capsys, tmp_path, monkeypatch):
     assert [item["status"] for item in second_result["results"]] == ["skipped", "skipped"]
     assert second_result["results"][1]["matched_source"] == str(first.resolve())
     assert "已转写，跳过" in second_pass.err
+    assert "转写完成，用时" not in second_pass.err
     assert calls == [first]
+
+
+def test_renamed_video_keeps_one_subtitle(capsys, tmp_path, monkeypatch):
+    from video_to_srt_cli.cli import main
+
+    library = use_library(monkeypatch, tmp_path)
+    video = tmp_path / "old.mp4"
+    video.write_bytes(b"same-bytes")
+    calls = []
+    monkeypatch.setattr("video_to_srt_cli.cli.transcribe",
+                        lambda *args, **kwargs: calls.append(1) or [Cue(0, 1, "hello", "你好")])
+    assert main([str(video), "--language", "en"]) == 0
+    renamed = tmp_path / "new.mp4"
+    video.rename(renamed)
+    assert main([str(renamed), "--language", "en"]) == 0
+    assert (library / "字幕" / "old.medium.en.srt").is_file()
+    assert not (library / "字幕" / "new.medium.en.srt").exists()
+    assert calls == [1]
+    assert "已转写，跳过" in capsys.readouterr().err
 
 
 def test_missing_language_does_not_transcribe_again(capsys, tmp_path, monkeypatch):
@@ -524,8 +621,9 @@ def test_custom_output_is_recorded_and_later_copy_skips(capsys, tmp_path, monkey
     assert main([str(copy), "--language", "en"]) == 0
     captured = capsys.readouterr()
     assert len(calls) == 1
-    assert "跳过识别" in captured.err
-    assert library_srt_path(library, copy, "medium", "en").is_file()
+    assert "已转写，跳过" in captured.err
+    assert not (library / "copy").exists()
+    assert library_srt_path(library, video, "medium", "en").is_file()
     assert not list(library.rglob("*.json"))
 
 
@@ -621,6 +719,185 @@ def test_directory_continues_after_one_failure(capsys, tmp_path, monkeypatch):
     assert statuses == {"a-bad.mkv": "error", "z-good.mp4": "success"}
 
 
+def test_directory_transcribes_different_files_together(capsys, tmp_path, monkeypatch):
+    import threading
+    import time
+    from video_to_srt_cli.cli import main
+
+    use_library(monkeypatch, tmp_path)
+    root = tmp_path / "videos"
+    root.mkdir()
+    for name in ("a.mp4", "b.mp4"):
+        (root / name).write_bytes(name.encode())
+    state = {"active": 0, "peak": 0}
+    lock = threading.Lock()
+
+    def fake_transcribe(video, *args, **kwargs):
+        from video_to_srt_cli.cli import progress
+        progress("已转写 60/120 秒")
+        with lock:
+            state["active"] += 1
+            state["peak"] = max(state["peak"], state["active"])
+        time.sleep(0.3)
+        with lock:
+            state["active"] -= 1
+        return [Cue(0, 1, "hello", "你好")]
+
+    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    assert main([str(root), "--language", "en", "--workers", "2"]) == 0
+    captured = capsys.readouterr()
+    assert state["peak"] == 2
+    assert "同时转写 2 个视频" in captured.err
+    assert "a.mp4 已转写 60/120 秒" in captured.err
+    assert "b.mp4 已转写 60/120 秒" in captured.err
+    assert "a.mp4 转写完成，用时" in captured.err
+    assert "b.mp4 转写完成，用时" in captured.err
+
+
+def test_immediate_stop_releases_the_semaphore(monkeypatch, capsys):
+    import multiprocessing.util as mp_util
+    from multiprocessing import RLock
+    from video_to_srt_cli import cli
+
+    RLock()
+
+    def fake_exit(code):
+        raise SystemExit(code)
+
+    monkeypatch.setattr(cli.os, "_exit", fake_exit)
+    cli._EXITING = False
+    try:
+        with pytest.raises(SystemExit) as caught:
+            cli._finish_immediately(130)
+        assert caught.value.code == 130
+        captured = capsys.readouterr()
+        assert "leaked semaphore" not in captured.err
+        assert "已主动终止" in captured.err
+        assert "Traceback" not in captured.err
+    finally:
+        mp_util._exiting = False
+        cli._EXITING = False
+
+
+def test_immediate_stop_leaves_running_threads_alone(monkeypatch):
+    import threading
+    import multiprocessing.util as mp_util
+    from video_to_srt_cli import cli
+
+    started = threading.Event()
+    release = threading.Event()
+
+    def worker():
+        started.set()
+        release.wait(2)
+
+    thread = threading.Thread(target=worker)
+    thread.start()
+    assert started.wait(1)
+
+    def fake_exit(code):
+        raise SystemExit(code)
+
+    monkeypatch.setattr(cli.os, "_exit", fake_exit)
+    cli._EXITING = False
+    try:
+        with pytest.raises(SystemExit) as caught:
+            cli._finish_immediately(130)
+        assert caught.value.code == 130
+        assert thread.is_alive()
+    finally:
+        release.set()
+        thread.join()
+        mp_util._exiting = False
+        cli._EXITING = False
+
+
+def test_parallel_ctrl_c_stops_without_traceback(capsys, tmp_path, monkeypatch):
+    import json
+    import signal
+    import threading
+    import time
+    from video_to_srt_cli import cli
+    from video_to_srt_cli.cli import main
+
+    use_library(monkeypatch, tmp_path)
+    root = tmp_path / "videos"
+    root.mkdir()
+    for name in ("a.mp4", "b.mp4", "c.mp4"):
+        (root / name).write_bytes(name.encode())
+    seen = []
+    once = threading.Lock()
+    asked = {"done": False}
+
+    def fake_transcribe(video, *args, **kwargs):
+        seen.append(video.name)
+        with once:
+            if not asked["done"]:
+                asked["done"] = True
+                cli._handle_sigint(signal.SIGINT, None)
+        time.sleep(0.2)
+        return [Cue(0, 1, "hello", "你好")]
+
+    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    code = main([str(root), "--language", "en", "--workers", "2", "--json-output", "--json-errors"])
+    assert code == 130
+    assert "c.mp4" not in seen
+    captured = capsys.readouterr()
+    assert "Traceback" not in captured.err
+    assert "Exception ignored" not in captured.err
+    payload = json.loads(captured.err.strip().splitlines()[-1])
+    assert payload["status"] == "interrupted"
+    assert "已主动终止" in payload["error"]
+    assert [item["status"] for item in payload["results"]] == []
+
+
+def test_ctrl_c_during_translation_is_not_a_failure(capsys, tmp_path, monkeypatch):
+    import signal
+    import subprocess
+    from video_to_srt_cli.cli import main
+
+    use_library(monkeypatch, tmp_path)
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video-bytes")
+    monkeypatch.setattr("video_to_srt_cli.cli.transcribe",
+                        lambda *args, **kwargs: [Cue(0, 1, "hello", "")])
+
+    def stopped_translator(command, **kwargs):
+        return subprocess.CompletedProcess(command, -signal.SIGINT)
+
+    monkeypatch.setattr("video_to_srt_cli.cli.subprocess.run", stopped_translator)
+    code = main([str(video), "--language", "zh", "--workers", "1"])
+    assert code == 130
+    captured = capsys.readouterr()
+    assert "生成失败" not in captured.err
+    assert "Traceback" not in captured.err
+    assert "已主动终止" in captured.err
+    assert str(video) in captured.err
+
+
+def test_ctrl_c_while_hashing_has_no_traceback(capsys, tmp_path, monkeypatch):
+    import json
+    from video_to_srt_cli.cli import main
+
+    use_library(monkeypatch, tmp_path)
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video-bytes")
+
+    def interrupted_hash(path):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("video_to_srt_cli.cli.video_fingerprint", interrupted_hash)
+    code = main([str(video), "--language", "en", "--json-output", "--json-errors"])
+    assert code == 130
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Traceback" not in captured.err
+    payload = json.loads(captured.err.strip().splitlines()[-1])
+    assert payload["status"] == "interrupted"
+    assert payload["video"].endswith("clip.mp4")
+    assert "已主动终止" in payload["error"]
+
+
 def test_ctrl_c_stops_without_traceback(capsys, tmp_path, monkeypatch):
     import json
     from video_to_srt_cli.cli import main
@@ -639,7 +916,7 @@ def test_ctrl_c_stops_without_traceback(capsys, tmp_path, monkeypatch):
         return [Cue(0, 1, "hello", "你好")]
 
     monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
-    code = main([str(root), "--language", "en", "--json-output", "--json-errors"])
+    code = main([str(root), "--language", "en", "--workers", "1", "--json-output", "--json-errors"])
     assert code == 130
     assert seen == ["a.mp4", "b.mp4"]
     captured = capsys.readouterr()
