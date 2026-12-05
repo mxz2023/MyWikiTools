@@ -14,15 +14,17 @@
 
 ```bash
 git worktree list
-# …/MyWikiTools/.worktrees/ictrl-app-sync  [tool/ictrl-app-sync]
+# …/MyWikiTools/.worktrees/ictrl-app-sync  [cursor/ictrl-app-sync]
 ```
 
 ## PR 合并后
 
-合并到 **`develop`** 后 **删除** 对应 worktree：
+合并到 **`develop`** 后，立刻在主仓执行（删工作目录和已合入的本地分支）：
 
 ```bash
+git checkout develop
 ./scripts/worktree-finish.sh <工具名>
+git push origin develop
 ```
 
-Cursor 规则在 **仓库根** `.cursor/rules/tool-worktree-development.mdc`（维护在 `develop`）；任意 `.worktrees/<工具>` worktree 打开后同样生效。工具 feature 分支勿长期独占规则改动，应合入 `develop` 后对全员 worktree 可见。
+Cursor 规则在 **仓库根** `.cursor/rules/tool-worktree-development.mdc`（维护在 `develop`）；任意 `.worktrees/<工具>` worktree 打开后同样生效。工具分支勿长期独占规则改动，应合入 `develop` 后对全员 worktree 可见。

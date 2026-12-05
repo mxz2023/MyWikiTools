@@ -8,9 +8,10 @@
 |------|------|
 | `master` | 对外默认稳定（如 `pipx install …@master`） |
 | `develop` | 日常集成；可多特性并存，但每项应先在自己的 worktree 验证后再合入 |
-| `tool/<名>` | 新工具或大改某一工具 |
-| `feature/<名>` | 跨工具能力、文档、规则、共享库 |
-| `fix/<名>` | 缺陷修复 |
+| `cursor/<名>` | 在 Cursor 里做的单项改动（新功能、修缺陷、规则都一样） |
+| `codex/<名>` | 在 Codex 里做的单项改动 |
+
+新分支只按**当时用的助手**起前缀：Cursor 用 `cursor/<名>`，Codex 用 `codex/<名>`。`<名>` 与目录 `.worktrees/<名>` 相同，前缀不写进目录名。不要再新建 `tool/`、`feature/`、`fix/`。已经存在的这三类分支可以继续做到合并结束。
 
 ## 标准路径
 
@@ -31,12 +32,15 @@ flowchart LR
 4. **你在 develop 环境做最后验证**（真实配置、daemon、联调等）。
 5. 全部满意后 **`develop` → `master`**，再按需打 tag / 安装发布。
 
-合并到 develop 后：
+合并到 develop 后，**同一次操作里必须接着做**，不能停在「已经合并」：
 
 ```bash
-./scripts/worktree-finish.sh <slug>   # 卸 worktree、删已合入的 feature/tool/fix 分支
-git push origin develop                # 合并成功后把本地 develop 推到远端（必做）
+git checkout develop
+./scripts/worktree-finish.sh <slug>   # 必做：删 .worktrees/<slug> 和已合入的本地分支
+git push origin develop               # 必做：把本地 develop 推到远端
 ```
+
+`worktree-finish.sh` 会删 Cursor/Codex 分支，也会清理旧的 `tool/`、`feature/`、`fix/`。分支还没真正合进去时，脚本不会删分支。不要用手动删目录代替这个脚本。
 
 ## Worktree 约定
 
@@ -44,7 +48,7 @@ git push origin develop                # 合并成功后把本地 develop 推到
 |----|------|
 | 路径 | 仅 `MyWikiTools/.worktrees/<slug>` |
 | 打开方式 | Cursor / 终端以该目录为项目根 |
-| 分支名 | 与 slug 对应：`tool/foo` → `.worktrees/foo` |
+| 分支名 | Cursor：`cursor/foo` → `.worktrees/foo`；Codex：`codex/foo` → `.worktrees/foo` |
 
 新工具详见 [TOOL_DEVELOPMENT.zh.md](./TOOL_DEVELOPMENT.zh.md)。
 
@@ -61,5 +65,5 @@ git push origin develop                # 合并成功后把本地 develop 推到
 
 ## 与 release 的关系
 
-- **日常开发**：只碰 `develop` 与你的 feature 分支。
-- **发布**：仅在你验收 develop 后合并 `master`；紧急 hotfix 可用 `fix/*` worktree，仍建议先进 develop 短测再进 master（除非你指定直接修 master）。
+- **日常开发**：只碰 `develop` 与当前这条 `cursor/` 或 `codex/` 分支。
+- **发布**：仅在你验收 develop 后合并 `master`。紧急修复也走当前助手的前缀（`cursor/<名>` 或 `codex/<名>`），仍建议先进 develop 短测再进 master（除非你指定直接修 master）。

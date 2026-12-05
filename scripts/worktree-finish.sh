@@ -18,7 +18,7 @@ else
   echo "No directory .worktrees/${SLUG} (skip remove)" >&2
 fi
 
-for br in "tool/${SLUG}" "feature/${SLUG}" "fix/${SLUG}"; do
+for br in "cursor/${SLUG}" "codex/${SLUG}" "tool/${SLUG}" "feature/${SLUG}" "fix/${SLUG}"; do
   if git show-ref --verify --quiet "refs/heads/${br}"; then
     if git branch -d "${br}" 2>/dev/null; then
       echo "Deleted merged branch: ${br}"

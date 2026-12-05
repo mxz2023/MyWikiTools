@@ -17,8 +17,8 @@ alwaysApply: false
 ## 原则
 
 - **`master`**：稳定、对外默认可用；不在主工作区直接堆新工具大块开发。
-- **`develop`**：集成分支；工具 PR **`tool/…` → `develop`**，评审通过后 merge。
-- **每个工具一条 feature 分支 + 主仓内一个 worktree**：路径固定为 **`<repo>/.worktrees/<工具名>`**。
+- **`develop`**：集成分支。Cursor 里的分支是 **`cursor/…` → `develop`**；Codex 里是 **`codex/…` → `develop`**。评审通过后 merge。
+- **每个工具一条分支 + 主仓内一个 worktree**：Cursor 用 `cursor/<工具名>`，Codex 用 `codex/<工具名>`。路径固定为 **`<repo>/.worktrees/<工具名>`**。
 
 ## 新建工具
 
@@ -29,7 +29,7 @@ git fetch origin
 git branch develop origin/develop 2>/dev/null || git branch develop master
 
 TOOL=ictrl-app-sync
-BRANCH="tool/${TOOL}"
+BRANCH="cursor/${TOOL}"   # Codex 里改为 codex/${TOOL}
 WT=".worktrees/${TOOL}"
 
 mkdir -p .worktrees
@@ -43,39 +43,32 @@ git worktree add -b "$BRANCH" "$WT" develop
 
 | 步骤 | 操作 |
 |------|------|
-| 开发 | Cursor/终端打开 **`.worktrees/<工具名>`**，提交在 `tool/…` 分支 |
+| 开发 | 打开 **`.worktrees/<工具名>`**。Cursor 提交在 `cursor/…`，Codex 提交在 `codex/…` |
 | 自测 | worktree 内测试 |
-| PR | 推送 `tool/…`，开 PR → **`develop`** |
-| 合并后 | **必须** 删除该 worktree（见下） |
+| PR | 推送该分支，开 PR → **`develop`** |
+| 合并后 | **必须立刻**跑 `worktree-finish.sh`，删工作目录和本地分支 |
 | 发布 | `develop` 稳定后，`develop` → `master` |
 
-## PR 合并到 `develop` 之后（必做）
+## PR 合并到 `develop` 之后（必做，不可延后）
 
-在主 worktree、且已 `git fetch` 后：
+回到主仓、检出 `develop` 后马上执行。合进 `develop` 的同一次任务里就要跑完，不要留给以后：
 
 ```bash
 ./scripts/worktree-finish.sh <工具名>   # 例如 ictrl-app-sync
+git push origin develop
 ```
 
-或手动：
-
-```bash
-git worktree remove .worktrees/<工具名>
-git branch -d tool/<工具名>              # 本地 feature 已合并时可删
-git fetch -p
-```
-
-**合并成功 = 代码已在 `develop` + worktree 目录已移除。** 不要长期留着已合并的 `.worktrees/*`。
+脚本会卸掉 `.worktrees/<工具名>`，并删除已合入的 `cursor/<工具名>` 或 `codex/<工具名>`。**合并成功 = 代码已在 `develop` + 该脚本已跑完。** 不要改用手动删目录或 `git branch -d` 来代替。
 
 ## 禁止
 
 - 不要在 `Code/` 外再建 `MyWikiTools-worktrees/` 等并列目录（统一用 **主仓 `.worktrees/`**）。
 - 不要跳过 **`develop`** 直接合进 **`master`**。
-- PR 合并后 **不要** 留着对应 `.worktrees/<工具名>` 不删。
+- PR 或本地合并进 `develop` 后 **不要** 留着对应 `.worktrees/<工具名>` 和开发分支。必须跑 `worktree-finish.sh`。
 
 ## 查看登记
 
 ```bash
 git worktree list
-# …/MyWikiTools/.worktrees/ictrl-app-sync  [tool/ictrl-app-sync]
+# …/MyWikiTools/.worktrees/ictrl-app-sync  [cursor/ictrl-app-sync]
 ```

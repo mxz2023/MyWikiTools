@@ -10,10 +10,11 @@ alwaysApply: true
 收到**要写代码 / 改仓库文件 / 提交**类需求时，**第一步必须是 worktree**，再读代码、再编辑；**禁止**先在主仓 `MyWikiTools`（`develop`/`master` 检出根）里落盘改动，事后再补 worktree。
 
 1. **判断**：除「只回答问题、只读不改」外，一律按本流程。
-2. **检查**：`git worktree list`；是否已在 `.worktrees/<slug>` 且分支为 `tool/*`|`feature/*`|`fix/*`。
+2. **检查**：`git worktree list`；是否已在 `.worktrees/<slug>` 且分支为 `cursor/<slug>`（Cursor）或 `codex/<slug>`（Codex）。旧的 `tool/*`、`feature/*`、`fix/*` 只认已经建好的，不要新建。
 3. **若主仓 develop 上开发**：立即 `git stash` → `git worktree add … origin/develop` → 在 worktree 里 `stash pop`；并提示用户用 Cursor **打开 worktree 目录**继续。
-4. **已在正确 worktree**：才允许改文件、跑测试、commit；合 develop 后用 `worktree-finish.sh`。
-5. **违反视为流程错误**：用户不必反复纠正；Agent 自行回滚主仓脏改动并迁入 worktree。
+4. **已在正确 worktree**：才允许改文件、跑测试、commit。
+5. **合并进 develop 之后，同一次任务里必须马上收尾**：在主仓检出 `develop` 后执行 `./scripts/worktree-finish.sh <slug>`，删掉 `.worktrees/<slug>` 和已合入的本地分支。然后 `git push origin develop`。没跑这个脚本，这次合并就不算做完。不要只提醒用户自己去删。
+6. **违反视为流程错误**：用户不必反复纠正；Agent 自行回滚主仓脏改动并迁入 worktree。漏跑收尾脚本时，发现后立刻补跑。
 
 仅当用户**明确**写「就在当前目录改、不要 worktree」时，才可例外，且须在回复里写明例外原因。
 
@@ -23,22 +24,25 @@ alwaysApply: true
 |------|------|
 | **`master`** | 稳定发布；仅在你确认 develop 整体验收通过后合并。 |
 | **`develop`** | 集成线；worktree 里自测/Agent 验证通过后合入；**由你做最后联调与验收**。 |
-| **`tool/*` / `feature/*` / `fix/*`** | 单项改动专用分支；**禁止**在 `develop` / `master` 主工作区直接做大块功能开发。 |
+| **`cursor/<slug>`** | 在 Cursor 里做的单项改动。目录是 `.worktrees/<slug>`。 |
+| **`codex/<slug>`** | 在 Codex 里做的单项改动。目录同样是 `.worktrees/<slug>`。 |
+
+新分支禁止再用 `tool/`、`feature/`、`fix/`。**禁止**在 `develop` / `master` 主工作区直接做大块功能开发。
 
 ## 强制：独立 worktree
 
 1. 从最新 **`develop`** 建 worktree + 分支（路径 **`<repo>/.worktrees/<slug>`**，`.worktrees/` 已在 `.gitignore`）。
 2. **用 Cursor 打开该 worktree 目录** 做本次全部修改与验证。
-3. 合并进 **`develop`** 后 **删除** 该 worktree（`./scripts/worktree-finish.sh <slug>`）。
-4. **合并成功（含 `Already up to date`）后必须推远端**：在主仓已检出 `develop`（或用户指定的集成分支）时，执行 `git push origin develop`，让用户知道远端已同步；**不要**只 merge 不 push 就结束。
+3. 合并进 **`develop`** 成功后（含已经合过、显示 `Already up to date`），**立刻**在主仓执行 `./scripts/worktree-finish.sh <slug>`。脚本会删工作目录和已合入的本地分支。用手动 `git worktree remove` 代替脚本不算完成。
+4. 收尾脚本成功后 **必须推远端**：在主仓已检出 `develop` 时执行 `git push origin develop`。不要只 merge、不收尾、不 push 就结束。
 5. **`master`** 只在 develop 验收通过后合并；Agent **不要**未经你明确要求就 push/merge `master`。
 
 新建 worktree 示例：
 
 ```bash
 git fetch origin
-SLUG=my-feature          # 与目录名一致
-BRANCH="feature/${SLUG}" # 新工具用 tool/${SLUG}，修缺陷用 fix/${SLUG}
+SLUG=my-feature          # 与目录名一致，不要带 cursor/ 或 codex/
+BRANCH="cursor/${SLUG}"  # 在 Codex 里开发时改为 codex/${SLUG}
 WT=".worktrees/${SLUG}"
 
 mkdir -p .worktrees
@@ -68,6 +72,7 @@ git worktree add -b "$BRANCH" "$WT" origin/develop
 - 跳过 **develop** 直推 **master**（除非你明确要求紧急发布并说明）。
 - PR 合并 develop 后 **长期保留** 已完成的 `.worktrees/<slug>`。
 - 未在 worktree 完成功能验证就向 develop 合入大块实验代码。
+- 开发分支已经合进 `develop`，却不跑 `worktree-finish.sh` 就结束。
 
 ## 登记
 
