@@ -73,7 +73,7 @@ video-to-srt --all-languages '/path/to/video.mp4'
 
 ## 转写过程
 
-过程文件在 `~/.cache/video-to-srt/<文件哈希>/<识别模型>/`。设置 `VIDEO_TO_SRT_CACHE` 可改这个目录。`checkpoint.json` 记下做到一半的进度，字幕写完后删除。`cues.json` 留下识别和翻译结果，供相同内容下次直接使用。每完成一个 60 秒转写窗口、每完成一个翻译批次都会保存。检查点认的是文件哈希、大小、识别模型和设备。没做完时换了设备，仍然会报错。`--restart-transcription` 丢掉未完成的检查点。已经做完的字幕要重做，用 `--force`。
+过程文件在 `~/.cache/video-to-srt/<文件哈希>/<识别模型>/`。设置 `VIDEO_TO_SRT_CACHE` 可改这个目录。`checkpoint.json` 记下做到一半的进度，字幕写完后删除。`cues.json` 留下识别和翻译结果，供相同内容下次直接使用。每完成一个 60 秒转写窗口、每完成一个翻译批次都会保存。检查点认的是文件哈希、大小、识别模型和设备。没做完时换了设备，仍然会报错。`--restart-transcription` 丢掉未完成的检查点。已经做完的字幕要重做，用 `--force`。按 Ctrl+C 会停在当前视频，不再往下处理，并提示可以下次接着做，不会打出一长串报错。退出码是 `130`。
 
 ```bash
 video-to-srt --all-languages --codex-model gpt-6-luna '/path/to/video.mp4'

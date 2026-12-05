@@ -776,7 +776,7 @@ def main(argv: list[str] | None = None) -> int:
                 "Command aliases / 命令别名: video-to-srt | vts\n"
                 "Defaults / 默认: language=both, translator=codex, whisper-model=medium.\n"
                 "Exit codes / 退出码: 0 success or skipped / 成功或跳过; 1 processing error / 处理失败; "
-                "2 argument or config error / 参数或配置错误。\n"
+                "2 argument or config error / 参数或配置错误; 130 interrupted / 主动终止。\n"
                 "Agent output / Agent 输出: use -j -e for JSON results and errors / "
                 "用 -j -e 获取 JSON 结果和错误。"),
         formatter_class=CliHelpFormatter,
@@ -889,7 +889,8 @@ def main(argv: list[str] | None = None) -> int:
                 "completed_outputs": "skipped when this file name already has the requested SRTs for the whisper model, even if device differs",
                 "removed_after_success": True,
             },
-            "exit_codes": {"0": "success or skipped", "1": "processing error", "2": "argument or configuration error"},
+            "exit_codes": {"0": "success or skipped", "1": "processing error",
+                           "2": "argument or configuration error", "130": "interrupted by the user"},
         }, ensure_ascii=False))
         return 0
     if args.video is None:
@@ -921,9 +922,13 @@ def main(argv: list[str] | None = None) -> int:
         _argument_error(parser, f"找不到 {args.translator} 命令，请先安装并登录", json_errors)
     library = library_root()
     results = []
+    interrupted = None
     for video in videos:
         try:
             results.append(process_one(video, args, library, languages))
+        except KeyboardInterrupt:
+            interrupted = video
+            break
         except OutputExistsError as exc:
             if not batch:
                 _argument_error(parser, str(exc), json_errors)
@@ -933,6 +938,9 @@ def main(argv: list[str] | None = None) -> int:
                 ValueError, KeyError, ImportError) as exc:
             results.append({"status": "error", "video": str(video), "error": str(exc)})
             _report_processing_error(video, exc, args.json_output, json_errors)
+    if interrupted is not None:
+        _report_interrupt(interrupted, results, batch, args.json_output, json_errors)
+        return 130
     failed = any(result["status"] == "error" for result in results)
     if args.json_output:
         if batch:
@@ -948,6 +956,23 @@ def main(argv: list[str] | None = None) -> int:
                 for path in result["outputs"]:
                     print(path)
     return 1 if failed else 0
+
+
+def _report_interrupt(video: Path, results: list, batch: bool, json_output: bool,
+                      json_errors: bool) -> None:
+    message = f"已主动终止。已完成的字幕会保留；未完成的视频下次运行会接着做：{video}"
+    if json_output:
+        payload = {"status": "interrupted", "video": str(video), "error": message}
+        if batch:
+            payload["results"] = results
+        print(json.dumps(payload, ensure_ascii=False),
+              file=sys.stderr if json_errors else sys.stdout)
+        return
+    for result in results:
+        if result["status"] == "success":
+            for path in result["outputs"]:
+                print(path)
+    print(message, file=sys.stderr)
 
 
 def _report_processing_error(video: Path, exc: BaseException, json_output: bool, json_errors: bool) -> None:

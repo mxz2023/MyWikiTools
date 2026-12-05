@@ -58,7 +58,7 @@ If that file name already has every requested language, transcription and transl
 
 ## Transcription progress
 
-Progress files live in `~/.cache/video-to-srt/<sha256>/<whisper-model>/`. Set `VIDEO_TO_SRT_CACHE` to move that directory. `checkpoint.json` stores an unfinished run and is deleted after the SRT files are written. `cues.json` keeps the recognized and translated cues so the same bytes can be reused. Both are saved after each 60-second window and each translation batch. The checkpoint identity is the file hash, size, whisper model, and device. A device mismatch on an unfinished checkpoint is still an error. `--restart-transcription` discards an unfinished checkpoint. `--force` starts over even when finished subtitles already exist.
+Progress files live in `~/.cache/video-to-srt/<sha256>/<whisper-model>/`. Set `VIDEO_TO_SRT_CACHE` to move that directory. `checkpoint.json` stores an unfinished run and is deleted after the SRT files are written. `cues.json` keeps the recognized and translated cues so the same bytes can be reused. Both are saved after each 60-second window and each translation batch. The checkpoint identity is the file hash, size, whisper model, and device. A device mismatch on an unfinished checkpoint is still an error. `--restart-transcription` discards an unfinished checkpoint. `--force` starts over even when finished subtitles already exist. Ctrl+C stops at the current video, skips the rest of a directory, and prints a short notice that the next run can continue. The exit code is `130`.
 
 ```bash
 video-to-srt --all-languages --codex-model gpt-6-luna /path/to/video.mp4

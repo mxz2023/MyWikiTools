@@ -621,6 +621,37 @@ def test_directory_continues_after_one_failure(capsys, tmp_path, monkeypatch):
     assert statuses == {"a-bad.mkv": "error", "z-good.mp4": "success"}
 
 
+def test_ctrl_c_stops_without_traceback(capsys, tmp_path, monkeypatch):
+    import json
+    from video_to_srt_cli.cli import main
+
+    use_library(monkeypatch, tmp_path)
+    root = tmp_path / "videos"
+    root.mkdir()
+    for name in ("a.mp4", "b.mp4", "c.mp4"):
+        (root / name).write_bytes(name.encode())
+    seen = []
+
+    def fake_transcribe(video, *args, **kwargs):
+        seen.append(video.name)
+        if video.name == "b.mp4":
+            raise KeyboardInterrupt
+        return [Cue(0, 1, "hello", "你好")]
+
+    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    code = main([str(root), "--language", "en", "--json-output", "--json-errors"])
+    assert code == 130
+    assert seen == ["a.mp4", "b.mp4"]
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "Traceback" not in captured.err
+    payload = json.loads(captured.err.strip().splitlines()[-1])
+    assert payload["status"] == "interrupted"
+    assert payload["video"].endswith("b.mp4")
+    assert "已主动终止" in payload["error"]
+    assert [item["status"] for item in payload["results"]] == ["success"]
+
+
 def test_single_file_is_not_rejected_by_extension(tmp_path, monkeypatch):
     from video_to_srt_cli.cli import main
 
