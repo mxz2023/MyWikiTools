@@ -32,15 +32,15 @@ video-to-srt --all-languages video.mp4
 
 This writes `video.zh.srt`, `video.en.srt`, and `video.bilingual.srt`.
 
-## Resume after interruption
+## Reuse transcription by file content
 
-The CLI maintains a `video.video-to-srt.json` checkpoint beside the video. It saves after each 60-second transcription window and each completed translation batch. Rerunning the same command resumes automatically, skipping completed windows and batches. The checkpoint is validated against the video contents, Whisper model, and device, and is removed after all SRT files are written successfully.
+The CLI stores a transcript for the file contents, not for a sidecar next to the video. The key is the SHA-256 of the whole file plus the Whisper model and device. A copy, rename, or move with the same bytes reuses that transcript and skips recognition. Progress is saved after each 60-second window and each translation batch. The cache lives in `~/.cache/video-to-srt/` unless `VIDEO_TO_SRT_CACHE` is set, and it remains after the SRT files are written.
 
 ```bash
 video-to-srt --all-languages --codex-model gpt-6-luna /path/to/video.mp4
 ```
 
-Add `--restart-transcription` to discard the checkpoint and start over. If the checkpoint is corrupt or does not match the current video or recognition settings, the CLI reports an error and preserves it for inspection.
+Add `--restart-transcription` to discard the saved transcript for this content and start over. A corrupt record, or one that does not match the content, model, and device, is kept and reported. A legacy `视频名.video-to-srt.json` beside the video is imported once when its content hash, model, and device match, then removed.
 
 Use `--translator cursor` with a signed-in Cursor CLI. The optional `--translator api` mode requires `SUBTITLE_API_KEY` and `SUBTITLE_API_MODEL`, and accepts `SUBTITLE_API_URL` for compatible endpoints. The default output is `/path/to/video.bilingual.srt`; use `-o` to change it and `--force` to overwrite it. See [中文说明](README.zh.md).
 

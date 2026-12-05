@@ -47,15 +47,15 @@ video-to-srt --all-languages '/path/to/video.mp4'
 
 会输出 `video.zh.srt`、`video.en.srt` 和 `video.bilingual.srt`；只转写一次，中文翻译也只运行一轮。可与 `--force` 一起使用以覆盖已有文件。
 
-## 中断后继续
+## 按文件内容复用转写
 
-程序会在视频旁边维护 `video.video-to-srt.json` 检查点：每完成一个 60 秒转写窗口、每完成一个翻译批次都会保存。用相同命令重跑时会自动从检查点恢复，跳过已经完成的转写窗口和翻译批次。检查点会校验视频内容、Whisper 模型和设备设置；不要手动编辑它。全部 SRT 成功写出后，检查点会自动删除。
+程序按视频文件内容保存转写记录，不看旁边有没有检查点。内容用整文件 SHA-256 识别：复制、改名或换目录后，只要字节相同，并且 Whisper 模型、设备相同，就直接使用已有字幕，不再识别。每完成一个 60 秒转写窗口、每完成一个翻译批次都会写入记录。记录默认在 `~/.cache/video-to-srt/`；设置 `VIDEO_TO_SRT_CACHE` 可改位置。字幕成功写出后记录仍保留，供以后的相同文件使用。
 
 ```bash
 video-to-srt --all-languages --codex-model gpt-6-luna '/path/to/video.mp4'
 ```
 
-若要主动丢弃检查点、从头转写，添加 `--restart-transcription`。检查点损坏或与当前视频/识别参数不匹配时，命令会报错并保留文件，备份后再决定是否删除；不要直接用 `--force` 覆盖字幕来尝试恢复。
+若要丢掉这份内容的转写记录并重新识别，添加 `--restart-transcription`。记录损坏或与当前内容、模型、设备对不上时，命令会报错并保留文件。旧版写在视频旁边的 `视频名.video-to-srt.json` 会在内容、模型和设备都一致时自动导入到上述缓存，然后删除旁边的文件。
 
 也可选用已登录的 Cursor CLI：`video-to-srt --translator cursor 视频.mp4`。先运行 `agent status` 检查登录。只有选择 `--translator api` 时，才需要设置 `SUBTITLE_API_KEY` 和 `SUBTITLE_API_MODEL`；兼容服务还可设置 `SUBTITLE_API_URL`。
 

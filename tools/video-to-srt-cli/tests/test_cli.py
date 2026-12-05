@@ -176,15 +176,68 @@ def test_transcription_checkpoint_resumes_at_next_window(tmp_path):
     assert saved["next_chunk"] == 2
 
 
-def test_checkpoint_rejects_changed_video_or_model(tmp_path):
-    from video_zh_srt.cli import checkpoint_path, load_checkpoint
+def test_same_content_reuses_transcript_across_paths(tmp_path, monkeypatch):
+    from video_zh_srt.cli import atomic_write_json, load_checkpoint, transcript_cache_path, video_content_id
 
+    monkeypatch.setenv("VIDEO_TO_SRT_CACHE", str(tmp_path / "cache"))
+    original = tmp_path / "original.mp4"
+    copied = tmp_path / "copies" / "renamed.mp4"
+    original.write_bytes(b"same-video")
+    copied.parent.mkdir()
+    copied.write_bytes(b"same-video")
+    content = video_content_id(original)
+    record = load_checkpoint(original, "medium", "cpu")
+    record["cues"] = [{"start": 0.0, "end": 1.0, "english": "hello", "chinese": "你好"}]
+    record["next_chunk"] = 1
+    record["transcription_complete"] = True
+    atomic_write_json(transcript_cache_path(content, "medium", "cpu"), record)
+
+    reused = load_checkpoint(copied, "medium", "cpu")
+    assert reused["transcription_complete"] is True
+    assert reused["cues"][0]["english"] == "hello"
+    other_model = load_checkpoint(copied, "large", "cpu")
+    assert other_model["cues"] == []
+    assert other_model["transcription_complete"] is False
+    changed = tmp_path / "changed.mp4"
+    changed.write_bytes(b"different-video")
+    assert load_checkpoint(changed, "medium", "cpu")["cues"] == []
+    saved_path = transcript_cache_path(content, "medium", "cpu")
+    saved_path.write_text("{", encoding="utf-8")
+    with pytest.raises(ValueError, match="无法读取"):
+        load_checkpoint(original, "medium", "cpu")
+    assert saved_path.read_text(encoding="utf-8") == "{"
+
+
+def test_legacy_sidecar_imports_when_content_matches(tmp_path, monkeypatch):
+    import hashlib
+    import json
+    from video_zh_srt.cli import legacy_checkpoint_path, load_checkpoint
+
+    monkeypatch.setenv("VIDEO_TO_SRT_CACHE", str(tmp_path / "cache"))
     video = tmp_path / "clip.mp4"
-    video.write_bytes(b"video")
-    saved = load_checkpoint(checkpoint_path(video), video, "medium", "auto")
-    checkpoint_path(video).write_text(__import__("json").dumps(saved), encoding="utf-8")
-    with pytest.raises(ValueError, match="不匹配"):
-        load_checkpoint(checkpoint_path(video), video, "large", "auto")
+    payload = b"video"
+    video.write_bytes(payload)
+    sidecar = legacy_checkpoint_path(video)
+    sidecar.write_text(json.dumps({
+        "version": 1,
+        "identity": {
+            "video": str(video.resolve()),
+            "fingerprint": {"size": len(payload), "mtime_ns": 1,
+                            "sha256": hashlib.sha256(payload).hexdigest()},
+            "whisper_model": "medium",
+            "device": "auto",
+        },
+        "translation_identity": {},
+        "cues": [{"start": 0.0, "end": 1.0, "english": "hi", "chinese": "嗨"}],
+        "next_chunk": 1,
+        "transcription_complete": True,
+    }), encoding="utf-8")
+    loaded = load_checkpoint(video, "medium", "auto")
+    assert loaded["cues"][0]["english"] == "hi"
+    assert not sidecar.exists()
+    copied = tmp_path / "clip-copy.mp4"
+    copied.write_bytes(payload)
+    assert load_checkpoint(copied, "medium", "auto")["cues"][0]["chinese"] == "嗨"
 
 
 def test_codex_translation_uses_read_only_and_result_file(tmp_path, monkeypatch):

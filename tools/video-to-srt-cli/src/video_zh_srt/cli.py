@@ -20,7 +20,10 @@ class Cue:
     chinese: str = ""
 
 
-def checkpoint_path(video: Path) -> Path:
+CACHE_VERSION = 2
+
+
+def legacy_checkpoint_path(video: Path) -> Path:
     return video.with_name(video.stem + ".video-to-srt.json")
 
 
@@ -34,32 +37,49 @@ def atomic_write_json(path: Path, value: dict) -> None:
     temporary_path.replace(path)
 
 
-def video_fingerprint(video: Path) -> dict:
+def video_content_id(video: Path) -> dict:
     stat = video.stat()
     digest = hashlib.sha256()
     with video.open("rb") as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b""):
             digest.update(chunk)
-    return {"size": stat.st_size, "mtime_ns": stat.st_mtime_ns, "sha256": digest.hexdigest()}
+    return {"size": stat.st_size, "sha256": digest.hexdigest()}
 
 
-def load_checkpoint(path: Path, video: Path, model_name: str, device: str,
-                    translation_identity: dict | None = None) -> dict:
-    identity = {"video": str(video.resolve()), "fingerprint": video_fingerprint(video),
-                "whisper_model": model_name, "device": device}
-    if not path.exists():
-        return {"version": 1, "identity": identity,
-                "translation_identity": translation_identity or {},
-                "cues": [], "next_chunk": 0,
-                "transcription_complete": False}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"检查点无法读取：{path}（{exc}）；请先备份或删除检查点后重试") from exc
-    if data.get("version") != 1 or data.get("identity") != identity:
-        raise ValueError(f"检查点与当前视频或识别参数不匹配：{path}；请使用 --restart-transcription 重建")
-    if not isinstance(data.get("cues"), list) or not isinstance(data.get("next_chunk"), int):
-        raise ValueError(f"检查点格式无效：{path}；请使用 --restart-transcription 重建")
+def transcript_cache_root() -> Path:
+    override = os.getenv("VIDEO_TO_SRT_CACHE")
+    if override:
+        return Path(override)
+    xdg = os.getenv("XDG_CACHE_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".cache"
+    return base / "video-to-srt"
+
+
+def _cache_component(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._")
+    return cleaned or "default"
+
+
+def transcript_cache_path(content: dict, model_name: str, device: str) -> Path:
+    return (transcript_cache_root() / content["sha256"] /
+            f"{_cache_component(model_name)}__{_cache_component(device)}.json")
+
+
+def _transcript_identity(content: dict, model_name: str, device: str) -> dict:
+    return {"sha256": content["sha256"], "size": content["size"],
+            "whisper_model": model_name, "device": device}
+
+
+def _empty_transcript(content: dict, model_name: str, device: str,
+                      translation_identity: dict | None) -> dict:
+    return {"version": CACHE_VERSION,
+            "identity": _transcript_identity(content, model_name, device),
+            "translation_identity": translation_identity or {},
+            "cues": [], "next_chunk": 0, "transcription_complete": False}
+
+
+def _apply_translation_identity(data: dict, path: Path,
+                                translation_identity: dict | None) -> dict:
     new_translation_identity = translation_identity or {}
     if data.get("translation_identity") != new_translation_identity:
         for cue in data["cues"]:
@@ -67,6 +87,52 @@ def load_checkpoint(path: Path, video: Path, model_name: str, device: str,
         data["translation_identity"] = new_translation_identity
         atomic_write_json(path, data)
     return data
+
+
+def _import_legacy_checkpoint(video: Path, identity: dict) -> dict | None:
+    path = legacy_checkpoint_path(video)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"旧检查点无法读取：{path}（{exc}）；请先备份或删除后重试") from exc
+    old_identity = data.get("identity") if isinstance(data, dict) else None
+    fingerprint = old_identity.get("fingerprint") if isinstance(old_identity, dict) else None
+    if (not isinstance(fingerprint, dict) or fingerprint.get("sha256") != identity["sha256"]
+            or old_identity.get("whisper_model") != identity["whisper_model"]
+            or old_identity.get("device") != identity["device"]):
+        return None
+    if not isinstance(data.get("cues"), list) or not isinstance(data.get("next_chunk"), int):
+        raise ValueError(f"旧检查点格式无效：{path}；请使用 --restart-transcription 重建")
+    return {"version": CACHE_VERSION, "identity": identity,
+            "translation_identity": data.get("translation_identity") or {},
+            "cues": data["cues"], "next_chunk": data["next_chunk"],
+            "transcription_complete": bool(data.get("transcription_complete"))}
+
+
+def load_checkpoint(video: Path, model_name: str, device: str,
+                    translation_identity: dict | None = None,
+                    content: dict | None = None) -> dict:
+    content = content or video_content_id(video)
+    path = transcript_cache_path(content, model_name, device)
+    identity = _transcript_identity(content, model_name, device)
+    if not path.exists():
+        imported = _import_legacy_checkpoint(video, identity)
+        if imported is None:
+            return _empty_transcript(content, model_name, device, translation_identity)
+        atomic_write_json(path, imported)
+        legacy_checkpoint_path(video).unlink(missing_ok=True)
+        return _apply_translation_identity(imported, path, translation_identity)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"转写记录无法读取：{path}（{exc}）；请先备份或删除后重试") from exc
+    if data.get("version") != CACHE_VERSION or data.get("identity") != identity:
+        raise ValueError(f"转写记录与当前文件内容或识别参数不匹配：{path}；请使用 --restart-transcription 重建")
+    if not isinstance(data.get("cues"), list) or not isinstance(data.get("next_chunk"), int):
+        raise ValueError(f"转写记录格式无效：{path}；请使用 --restart-transcription 重建")
+    return _apply_translation_identity(data, path, translation_identity)
 
 
 def output_path(video: Path, language: str = "both") -> Path:
@@ -394,7 +460,7 @@ def transcribe(video: Path, model_name: str, device: str,
                checkpoint: dict | None = None,
                checkpoint_file: Path | None = None) -> list[Cue]:
     if checkpoint and checkpoint.get("transcription_complete"):
-        print(f"从检查点恢复转写结果：{len(checkpoint.get('cues', []))} 条字幕。",
+        print(f"该文件内容已有转写记录，跳过识别，使用 {len(checkpoint.get('cues', []))} 条字幕。",
               file=sys.stderr)
         return [cue_from_dict(item) for item in checkpoint.get("cues", [])]
     import numpy as np
@@ -471,7 +537,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-f", "--force", action="store_true",
                         help="Overwrite existing SRT files / 覆盖已有 SRT 文件")
     parser.add_argument("-r", "--restart-transcription", action="store_true",
-                        help="Discard saved progress and start over / 丢弃已保存进度并从头开始")
+                        help="Discard the saved transcript for this file content and start over / 丢弃该文件内容已保存的转写并从头开始")
     parser.add_argument("-j", "--json-output", action="store_true",
                         help="Print a JSON result on stdout / 在标准输出打印 JSON 结果")
     parser.add_argument("-e", "--json-errors", action="store_true",
@@ -515,9 +581,13 @@ def main(argv: list[str] | None = None) -> int:
             "success_stdout": {"default": "output path per line", "json": "JSON object with status, video, outputs, cue_count, languages"},
             "error_json_stderr": {"flag": "--json-errors", "shape": {"status": "error", "error": "message"}},
             "progress_stderr": "human-readable progress lines",
-            "checkpoint": {"path_pattern": "<video-stem>.video-to-srt.json",
-                           "saved_after": ["each transcription window", "each translation batch"],
-                           "resume": "automatic when video and recognition settings match"},
+            "transcript_cache": {
+                "path_pattern": "$VIDEO_TO_SRT_CACHE or ~/.cache/video-to-srt/<sha256>/<model>__<device>.json",
+                "key": "sha256 of file bytes, whisper model, and device",
+                "saved_after": ["each transcription window", "each translation batch"],
+                "reuse": "same file contents skip transcription and use the saved cues",
+                "kept_after_success": True,
+            },
             "exit_codes": {"0": "success", "1": "processing error", "2": "argument or configuration error"},
         }, ensure_ascii=False))
         return 0
@@ -529,8 +599,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.video.is_file():
         _argument_error(parser, f"视频不存在：{args.video}", json_errors)
     existing = [path for path in destinations if path.exists()]
-    resume_checkpoint_exists = checkpoint_path(args.video).exists() and not args.restart_transcription
-    if existing and not args.force and not resume_checkpoint_exists:
+    if existing and not args.force:
         _argument_error(parser, f"输出已存在：{', '.join(map(str, existing))}；如需覆盖，使用 --force", json_errors)
     if args.translator == "api" and (not os.getenv("SUBTITLE_API_KEY") or not args.api_model):
         _argument_error(parser, "需要设置 SUBTITLE_API_KEY 和 SUBTITLE_API_MODEL（或传入 --api-model）", json_errors)
@@ -541,19 +610,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.all_languages and args.output:
         _argument_error(parser, "--output 不能与 --all-languages 一起使用；三个文件会按语言自动命名", json_errors)
     try:
-        saved_checkpoint = checkpoint_path(args.video)
-        if args.restart_transcription and saved_checkpoint.exists():
-            saved_checkpoint.unlink()
+        content = video_content_id(args.video)
+        saved_checkpoint = transcript_cache_path(content, args.whisper_model, args.device)
+        if args.restart_transcription:
+            saved_checkpoint.unlink(missing_ok=True)
+            legacy_checkpoint_path(args.video).unlink(missing_ok=True)
         translation_identity = {
             "translator": args.translator,
             "model": (args.codex_model if args.translator == "codex" else
                       args.api_model if args.translator == "api" else None),
             "api_url": args.api_url if args.translator == "api" else None,
         }
-        checkpoint = load_checkpoint(saved_checkpoint, args.video, args.whisper_model,
-                                     args.device, translation_identity)
-        if checkpoint["next_chunk"]:
-            print(f"检测到检查点，将从约 {checkpoint['next_chunk'] * 60} 秒处继续转写。",
+        checkpoint = load_checkpoint(args.video, args.whisper_model, args.device,
+                                     translation_identity, content=content)
+        if (not checkpoint.get("transcription_complete") and checkpoint["next_chunk"]):
+            print(f"该文件内容已有转写记录，将从约 {checkpoint['next_chunk'] * 60} 秒处继续。",
                   file=sys.stderr)
         cues = transcribe(args.video, args.whisper_model, args.device,
                           checkpoint=checkpoint, checkpoint_file=saved_checkpoint)
@@ -579,7 +650,6 @@ def main(argv: list[str] | None = None) -> int:
                   file=sys.stderr)
             temporary_path.replace(destination)
             completed.append(destination)
-        saved_checkpoint.unlink(missing_ok=True)
         if args.json_output:
             print(json.dumps({"status": "success", "video": str(args.video),
                               "outputs": [str(path) for path in completed],
