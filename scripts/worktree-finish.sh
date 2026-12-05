@@ -63,6 +63,12 @@ echo "worktree-finish: 2/4 remove worktree .worktrees/${SLUG}"
 git worktree remove "$WT"
 
 echo "worktree-finish: 3/4 delete local branch ${BRANCH}"
+# Branches created from origin/develop track that remote. git branch -d then
+# refuses until the remote has the commits, but the push happens after this
+# script. Drop the upstream so -d only checks that the branch is in HEAD.
+if git rev-parse --abbrev-ref "${BRANCH}@{upstream}" >/dev/null 2>&1; then
+  git branch --unset-upstream "$BRANCH"
+fi
 git branch -d "$BRANCH"
 
 echo "worktree-finish: 4/4 prune stale remote-tracking branches"
