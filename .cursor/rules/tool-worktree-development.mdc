@@ -46,25 +46,25 @@ git worktree add -b "$BRANCH" "$WT" develop
 | 开发 | 打开 **`.worktrees/<工具名>`**。Cursor 提交在 `cursor/…`，Codex 提交在 `codex/…` |
 | 自测 | worktree 内测试 |
 | PR | 推送该分支，开 PR → **`develop`** |
-| 合并后 | **必须立刻**跑 `worktree-finish.sh`，删工作目录和本地分支 |
+| 收尾 | 主仓 `develop` 上跑 `worktree-finish.sh`：合并、卸目录、删分支、清理跟踪 |
 | 发布 | `develop` 稳定后，`develop` → `master` |
 
-## PR 合并到 `develop` 之后（必做，不可延后）
+## 收尾（必做，不可延后）
 
-回到主仓、检出 `develop` 后马上执行。合进 `develop` 的同一次任务里就要跑完，不要留给以后：
+回到主仓、检出 `develop` 后马上执行。同一次任务里跑完，不要留给以后：
 
 ```bash
 ./scripts/worktree-finish.sh <工具名>   # 例如 ictrl-app-sync
 git push origin develop
 ```
 
-脚本会卸掉 `.worktrees/<工具名>`，并删除已合入的 `cursor/<工具名>` 或 `codex/<工具名>`。**合并成功 = 代码已在 `develop` + 该脚本已跑完。** 不要改用手动删目录或 `git branch -d` 来代替。
+脚本按顺序执行，前一步失败就停：合并 `cursor/<工具名>` 或 `codex/<工具名>`（以及已有的 `tool/`、`feature/`、`fix/`）进当前 `develop`，卸掉 `.worktrees/<工具名>`，删除这条本地分支，再 `git fetch -p`。**做完 = 脚本四步都成功 + 已推送 `develop`。** 不要改用手动合并或删目录来代替。
 
 ## 禁止
 
 - 不要在 `Code/` 外再建 `MyWikiTools-worktrees/` 等并列目录（统一用 **主仓 `.worktrees/`**）。
 - 不要跳过 **`develop`** 直接合进 **`master`**。
-- PR 或本地合并进 `develop` 后 **不要** 留着对应 `.worktrees/<工具名>` 和开发分支。必须跑 `worktree-finish.sh`。
+- 功能做完后 **不要** 留着对应 `.worktrees/<工具名>` 和开发分支。必须跑 `worktree-finish.sh`。
 
 ## 查看登记
 

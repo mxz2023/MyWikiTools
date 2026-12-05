@@ -13,7 +13,7 @@ alwaysApply: true
 2. **检查**：`git worktree list`；是否已在 `.worktrees/<slug>` 且分支为 `cursor/<slug>`（Cursor）或 `codex/<slug>`（Codex）。旧的 `tool/*`、`feature/*`、`fix/*` 只认已经建好的，不要新建。
 3. **若主仓 develop 上开发**：立即 `git stash` → `git worktree add … origin/develop` → 在 worktree 里 `stash pop`；并提示用户用 Cursor **打开 worktree 目录**继续。
 4. **已在正确 worktree**：才允许改文件、跑测试、commit。
-5. **合并进 develop 之后，同一次任务里必须马上收尾**：在主仓检出 `develop` 后执行 `./scripts/worktree-finish.sh <slug>`，删掉 `.worktrees/<slug>` 和已合入的本地分支。然后 `git push origin develop`。没跑这个脚本，这次合并就不算做完。不要只提醒用户自己去删。
+5. **功能做完必须马上收尾**：在主仓检出 `develop` 后执行 `./scripts/worktree-finish.sh <slug>`。脚本按顺序做四步：把该功能的本地分支合并进 `develop`、卸掉 `.worktrees/<slug>`、删除这条本地分支、清理过期远端跟踪。任一步失败就停，后面的不执行。成功后再 `git push origin develop`。没跑完这个脚本，这次就不算做完。
 6. **违反视为流程错误**：用户不必反复纠正；Agent 自行回滚主仓脏改动并迁入 worktree。漏跑收尾脚本时，发现后立刻补跑。
 
 仅当用户**明确**写「就在当前目录改、不要 worktree」时，才可例外，且须在回复里写明例外原因。
@@ -33,8 +33,8 @@ alwaysApply: true
 
 1. 从最新 **`develop`** 建 worktree + 分支（路径 **`<repo>/.worktrees/<slug>`**，`.worktrees/` 已在 `.gitignore`）。
 2. **用 Cursor 打开该 worktree 目录** 做本次全部修改与验证。
-3. 合并进 **`develop`** 成功后（含已经合过、显示 `Already up to date`），**立刻**在主仓执行 `./scripts/worktree-finish.sh <slug>`。脚本会删工作目录和已合入的本地分支。用手动 `git worktree remove` 代替脚本不算完成。
-4. 收尾脚本成功后 **必须推远端**：在主仓已检出 `develop` 时执行 `git push origin develop`。不要只 merge、不收尾、不 push 就结束。
+3. 在主仓检出 **`develop`** 后执行 `./scripts/worktree-finish.sh <slug>`。脚本依次合并本地分支、卸工作目录、删除该本地分支、清理过期跟踪；任一步失败即停。用手动 `git merge` / `git worktree remove` 代替脚本不算完成。
+4. 收尾脚本成功后 **必须推远端**：在主仓已检出 `develop` 时执行 `git push origin develop`。不要只跑完脚本、不 push 就结束。
 5. **`master`** 只在 develop 验收通过后合并；Agent **不要**未经你明确要求就 push/merge `master`。
 
 新建 worktree 示例：
@@ -72,7 +72,7 @@ git worktree add -b "$BRANCH" "$WT" origin/develop
 - 跳过 **develop** 直推 **master**（除非你明确要求紧急发布并说明）。
 - PR 合并 develop 后 **长期保留** 已完成的 `.worktrees/<slug>`。
 - 未在 worktree 完成功能验证就向 develop 合入大块实验代码。
-- 开发分支已经合进 `develop`，却不跑 `worktree-finish.sh` 就结束。
+- 功能已在 worktree 里做完，却不跑 `worktree-finish.sh` 就结束。
 
 ## 登记
 

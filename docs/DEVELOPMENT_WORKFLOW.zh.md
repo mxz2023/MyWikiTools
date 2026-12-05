@@ -21,26 +21,30 @@ flowchart LR
   DEV[develop 集成]
   YOU[你验收]
   MAS[master 发布]
-  WT -->|PR 或 merge| DEV
+  WT -->|worktree-finish.sh| DEV
   DEV --> YOU
   YOU -->|确认无问题| MAS
 ```
 
 1. **`git fetch`**，从 **`origin/develop`** 创建 worktree 与分支。
 2. 在 **`.worktrees/<slug>`** 内完成实现、文档、测试。
-3. 推送分支，合并到 **`develop`**（建议 PR，便于看 diff 与 CI）。
+3. 在主仓检出 **`develop`**，运行 `worktree-finish.sh`。脚本按顺序做四步，任一步失败就停：
+   1. 把这一条本地分支合并进 `develop`（`cursor/<slug>`、`codex/<slug>`，或已有的 `tool/`、`feature/`、`fix/`；同时存在多条则停）
+   2. 卸掉 `.worktrees/<slug>`（目录有未提交改动会停，不会强行删）
+   3. 删除这条本地分支
+   4. 清理过期的远端跟踪分支
 4. **你在 develop 环境做最后验证**（真实配置、daemon、联调等）。
 5. 全部满意后 **`develop` → `master`**，再按需打 tag / 安装发布。
 
-合并到 develop 后，**同一次操作里必须接着做**，不能停在「已经合并」：
+功能做完后，**同一次操作里必须跑完收尾**，不能停在「代码还在 worktree 里」：
 
 ```bash
 git checkout develop
-./scripts/worktree-finish.sh <slug>   # 必做：删 .worktrees/<slug> 和已合入的本地分支
-git push origin develop               # 必做：把本地 develop 推到远端
+./scripts/worktree-finish.sh <slug>   # 合并 → 卸目录 → 删本地分支 → 清理跟踪；失败即停
+git push origin develop               # 脚本成功后再推
 ```
 
-`worktree-finish.sh` 会删 Cursor/Codex 分支，也会清理旧的 `tool/`、`feature/`、`fix/`。分支还没真正合进去时，脚本不会删分支。不要用手动删目录代替这个脚本。
+不要用手动 `git merge`、删目录或 `git branch -d` 代替这个脚本。推远端仍在脚本之外。
 
 ## Worktree 约定
 

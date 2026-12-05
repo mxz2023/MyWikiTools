@@ -17,9 +17,9 @@ git worktree list
 # …/MyWikiTools/.worktrees/ictrl-app-sync  [cursor/ictrl-app-sync]
 ```
 
-## PR 合并后
+## 收尾
 
-合并到 **`develop`** 后，立刻在主仓执行（删工作目录和已合入的本地分支）：
+功能做完后，立刻在主仓、当前分支为 **`develop`** 时执行。脚本会先合并该本地分支，再卸工作目录、删除本地分支、清理过期跟踪；任一步失败即停：
 
 ```bash
 git checkout develop
