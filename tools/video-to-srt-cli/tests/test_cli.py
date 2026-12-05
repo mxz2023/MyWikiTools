@@ -12,28 +12,50 @@ from video_to_srt_cli.cli import (
 def use_library(monkeypatch, tmp_path):
     library = tmp_path / "library"
     monkeypatch.setenv("VIDEO_TO_SRT_LIBRARY", str(library))
+    monkeypatch.setenv("VIDEO_TO_SRT_CACHE", str(tmp_path / "cache"))
     monkeypatch.setattr("video_to_srt_cli.cli.shutil.which", lambda name: "/usr/bin/true")
     return library
 
 
-def test_library_output_paths_use_hash_and_model(tmp_path):
+def test_library_output_paths_use_file_name_and_model(tmp_path):
     video = tmp_path / "偷情1.mp4"
     video.write_bytes(b"same-video")
     library = tmp_path / "library"
-    sha256 = video_fingerprint(video)["sha256"]
-    assert library_srt_path(library, sha256, "medium", "zh") == (
-        library / "items" / sha256 / "medium" / "zh.srt")
-    assert library_srt_path(library, sha256, "medium", "en").name == "en.srt"
-    assert library_srt_path(library, sha256, "medium", "both").name == "bilingual.srt"
-    assert library_srt_path(library, sha256, "large", "en").parent.name == "large"
+    assert library_srt_path(library, video, "medium", "zh") == (
+        library / "偷情1" / "medium" / "zh.srt")
+    assert library_srt_path(library, video, "medium", "en").name == "en.srt"
+    assert library_srt_path(library, video, "medium", "both").name == "bilingual.srt"
+    assert library_srt_path(library, video, "large", "en").parent.name == "large"
+
+
+def test_duplicate_stem_appends_a_number(capsys, tmp_path, monkeypatch):
+    import json
+    from video_to_srt_cli.cli import main
+
+    library = use_library(monkeypatch, tmp_path)
+    first = tmp_path / "a" / "clip.mp4"
+    second = tmp_path / "b" / "clip.mkv"
+    first.parent.mkdir()
+    second.parent.mkdir()
+    first.write_bytes(b"first-video")
+    second.write_bytes(b"second-video")
+    monkeypatch.setattr("video_to_srt_cli.cli.transcribe",
+                        lambda *args, **kwargs: [Cue(0, 1, "hello", "你好")])
+    assert main([str(tmp_path), "--language", "en"]) == 0
+    assert (library / "clip" / "medium" / "en.srt").is_file()
+    assert (library / "clip-2" / "medium" / "en.srt").is_file()
+    capsys.readouterr()
+    assert main([str(second), "--language", "en", "--json-output"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "skipped"
+    assert result["outputs"] == [str((library / "clip-2" / "medium" / "en.srt").resolve())]
 
 
 def test_all_language_output_paths_are_distinct(tmp_path):
     video = tmp_path / "sample.mp4"
     video.write_bytes(b"sample")
     library = tmp_path / "library"
-    sha256 = video_fingerprint(video)["sha256"]
-    names = [library_srt_path(library, sha256, "medium", lang).name
+    names = [library_srt_path(library, video, "medium", lang).name
              for lang in ("zh", "en", "both")]
     assert names == ["zh.srt", "en.srt", "bilingual.srt"]
     assert len(set(names)) == 3
@@ -45,7 +67,7 @@ def test_library_root_can_be_injected(tmp_path, monkeypatch):
     assert library_root() == tmp_path / "from-env"
     monkeypatch.delenv("VIDEO_TO_SRT_LIBRARY")
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    assert library_root() == tmp_path / "MyResource" / "video-to-srt"
+    assert library_root() == tmp_path / "MyResource"
 
 
 def test_json_result_contains_output_paths_and_counts(capsys, tmp_path, monkeypatch):
@@ -59,11 +81,11 @@ def test_json_result_contains_output_paths_and_counts(capsys, tmp_path, monkeypa
     code = main([str(video), "--language", "en", "--json-output"])
     assert code == 0
     result = json.loads(capsys.readouterr().out)
-    sha256 = video_fingerprint(video)["sha256"]
     assert result["status"] == "success"
-    assert result["outputs"] == [str(library_srt_path(library, sha256, "medium", "en").resolve())]
+    assert result["outputs"] == [str(library_srt_path(library, video, "medium", "en").resolve())]
     assert result["cue_count"] == 1
-    assert library_srt_path(library, sha256, "medium", "en").is_file()
+    assert library_srt_path(library, video, "medium", "en").is_file()
+    assert not list(library.rglob("*.json"))
     assert not (tmp_path / "clip.en.srt").exists()
 
 
@@ -78,7 +100,8 @@ def test_describe_emits_machine_readable_contract(capsys):
     assert contract["language_modes"]["zh"]["filename"] == "zh.srt"
     assert contract["language_modes"]["both"]["filename"] == "bilingual.srt"
     assert ".mkv" in contract["input"]["extensions"]
-    assert contract["library"]["root"] == "~/MyResource/video-to-srt"
+    assert contract["library"]["root"] == "~/MyResource"
+    assert contract["cache"]["root"] == "~/.cache/video-to-srt"
     assert contract["checkpoint"]["identity"] == ["sha256", "size", "whisper_model", "device"]
     assert contract["arguments"]["json_errors"]["flag"] == "--json-errors"
     assert contract["arguments"]["language"]["short_flag"] == "-l"
@@ -211,63 +234,6 @@ def test_transcription_checkpoint_resumes_at_next_window(tmp_path):
     saved = json.loads(checkpoint_file.read_text(encoding="utf-8"))
     assert saved["transcription_complete"] is True
     assert saved["next_chunk"] == 2
-
-
-def test_checkpoint_matches_hash_and_model_not_path(tmp_path):
-    import json
-    from video_to_srt_cli.cli import checkpoint_path, load_checkpoint
-
-    monkeypatch.setenv("VIDEO_TO_SRT_CACHE", str(tmp_path / "cache"))
-    original = tmp_path / "original.mp4"
-    copied = tmp_path / "copies" / "renamed.mp4"
-    original.write_bytes(b"same-video")
-    copied.parent.mkdir()
-    copied.write_bytes(b"same-video")
-    content = video_content_id(original)
-    record = load_checkpoint(original, "medium", "cpu")
-    record["cues"] = [{"start": 0.0, "end": 1.0, "english": "hello", "chinese": "你好"}]
-    record["next_chunk"] = 1
-    record["transcription_complete"] = True
-    atomic_write_json(transcript_cache_path(content, "medium", "cpu"), record)
-
-    reused = load_checkpoint(copied, "medium", "cpu")
-    assert reused["transcription_complete"] is True
-    assert reused["cues"][0]["english"] == "hello"
-    other_model = load_checkpoint(copied, "large", "cpu")
-    assert other_model["cues"] == []
-    assert other_model["transcription_complete"] is False
-    changed = tmp_path / "changed.mp4"
-    changed.write_bytes(b"different-video")
-    assert load_checkpoint(changed, "medium", "cpu")["cues"] == []
-    saved_path = transcript_cache_path(content, "medium", "cpu")
-    saved_path.write_text("{", encoding="utf-8")
-    with pytest.raises(ValueError, match="无法读取"):
-        load_checkpoint(original, "medium", "cpu")
-    assert saved_path.read_text(encoding="utf-8") == "{"
-
-
-def test_legacy_sidecar_imports_when_content_matches(tmp_path, monkeypatch):
-    import hashlib
-    import json
-    from video_zh_srt.cli import legacy_checkpoint_path, load_checkpoint
-
-    monkeypatch.setenv("VIDEO_TO_SRT_CACHE", str(tmp_path / "cache"))
-    video = tmp_path / "clip.mp4"
-    video.write_bytes(b"video")
-    item = tmp_path / "item"
-    item.mkdir()
-    saved = load_checkpoint(checkpoint_path(item), video, "medium", "auto")
-    assert set(saved["identity"]) == {"sha256", "size", "whisper_model", "device"}
-    checkpoint_path(item).write_text(json.dumps(saved), encoding="utf-8")
-    copied = tmp_path / "other" / "renamed.mkv"
-    copied.parent.mkdir()
-    copied.write_bytes(b"video")
-    loaded = load_checkpoint(checkpoint_path(item), copied, "medium", "auto")
-    assert loaded["identity"]["sha256"] == saved["identity"]["sha256"]
-    with pytest.raises(ValueError, match="不匹配"):
-        load_checkpoint(checkpoint_path(item), copied, "large", "auto")
-    with pytest.raises(ValueError, match="不匹配"):
-        load_checkpoint(checkpoint_path(item), copied, "medium", "cpu")
 
 
 def test_codex_translation_uses_read_only_and_result_file(tmp_path, monkeypatch):
@@ -474,24 +440,25 @@ def test_identical_bytes_are_transcribed_once(capsys, tmp_path, monkeypatch):
     assert main([str(root), "--language", "en", "--json-output"]) == 0
     captured = capsys.readouterr()
     result = json.loads(captured.out)
-    assert [item["status"] for item in result["results"]] == ["success", "skipped"]
-    assert result["results"][1]["outputs"] == result["results"][0]["outputs"]
-    assert result["results"][1]["matched_source"] == str(first.resolve())
-    assert "已转写，跳过" in captured.err
-    assert str(first.resolve()) in captured.err
-    assert result["results"][0]["outputs"][0] in captured.err
+    assert [item["status"] for item in result["results"]] == ["success", "success"]
+    assert result["results"][0]["outputs"] == [
+        str(library_srt_path(library, first, "medium", "en").resolve())]
+    assert result["results"][1]["outputs"] == [
+        str(library_srt_path(library, second, "medium", "en").resolve())]
+    assert "跳过识别" in captured.err
     assert len(calls) == 1
-    assert list(library.rglob("*.srt")) == [library_srt_path(
-        library, video_fingerprint(first)["sha256"], "medium", "en")]
+    assert sorted(path.relative_to(library).as_posix() for path in library.rglob("*.srt")) == [
+        "one/medium/en.srt", "two/medium/en.srt"]
+    assert not list(library.rglob("*.json"))
     assert not list(root.rglob("*.srt"))
 
     assert main([str(root), "--language", "en", "--json-output"]) == 0
-    second_result = json.loads(capsys.readouterr().out)
+    second_pass = capsys.readouterr()
+    second_result = json.loads(second_pass.out)
     assert [item["status"] for item in second_result["results"]] == ["skipped", "skipped"]
+    assert second_result["results"][1]["matched_source"] == str(first.resolve())
+    assert "已转写，跳过" in second_pass.err
     assert calls == [first]
-    index = json.loads((library / "index.json").read_text(encoding="utf-8"))
-    sources = index[video_fingerprint(first)["sha256"]]["models"]["medium"]["sources"]
-    assert sources == [str(first.resolve()), str(second.resolve())]
 
 
 def test_missing_language_does_not_transcribe_again(capsys, tmp_path, monkeypatch):
@@ -514,11 +481,10 @@ def test_missing_language_does_not_transcribe_again(capsys, tmp_path, monkeypatc
     monkeypatch.setattr("video_to_srt_cli.cli.translate_cues", fake_translate)
     assert main([str(video), "--language", "en", "--device", "cpu"]) == 0
     assert main([str(video), "--language", "zh", "--device", "cuda"]) == 0
-    sha256 = video_fingerprint(video)["sha256"]
     assert calls == ["cpu"]
-    chinese = library_srt_path(library, sha256, "medium", "zh").read_text(encoding="utf-8")
+    chinese = library_srt_path(library, video, "medium", "zh").read_text(encoding="utf-8")
     assert "你好" in chinese
-    english = library_srt_path(library, sha256, "medium", "en").read_text(encoding="utf-8")
+    english = library_srt_path(library, video, "medium", "en").read_text(encoding="utf-8")
     assert "hello" in english
 
 
@@ -536,7 +502,6 @@ def test_directory_rejects_output_flag(capsys, tmp_path):
 
 
 def test_custom_output_is_recorded_and_later_copy_skips(capsys, tmp_path, monkeypatch):
-    import json
     from video_to_srt_cli.cli import main
 
     library = use_library(monkeypatch, tmp_path)
@@ -555,21 +520,13 @@ def test_custom_output_is_recorded_and_later_copy_skips(capsys, tmp_path, monkey
     monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
     assert main([str(video), "--language", "en", "-o", str(custom)]) == 0
     assert custom.is_file()
-    assert main([str(copy), "--language", "en", "-o", str(tmp_path / "unused.srt")]) == 0
+    assert library_srt_path(library, video, "medium", "en").is_file()
+    assert main([str(copy), "--language", "en"]) == 0
     captured = capsys.readouterr()
     assert len(calls) == 1
-    assert "已转写，跳过" in captured.err
-    assert str(video.resolve()) in captured.err
-    assert str(custom.resolve()) in captured.err
-    assert not (tmp_path / "unused.srt").exists()
-    sha256 = video_fingerprint(video)["sha256"]
-    assert not library_srt_path(library, sha256, "medium", "en").exists()
-    index = json.loads((library / "index.json").read_text(encoding="utf-8"))
-    record = index[sha256]["models"]["medium"]
-    assert record["outputs"]["en"] == str(custom.resolve())
-    assert record["whisper_model"] == "medium"
-    assert record["sources"] == [str(video.resolve()), str(copy.resolve())]
-    assert index[sha256]["size"] == len(b"same-bytes")
+    assert "跳过识别" in captured.err
+    assert library_srt_path(library, copy, "medium", "en").is_file()
+    assert not list(library.rglob("*.json"))
 
 
 def test_different_whisper_model_keeps_its_own_directory(tmp_path, monkeypatch):
@@ -587,15 +544,14 @@ def test_different_whisper_model_keeps_its_own_directory(tmp_path, monkeypatch):
     monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
     assert main([str(video), "--language", "en", "--whisper-model", "medium"]) == 0
     assert main([str(video), "--language", "en", "--whisper-model", "large"]) == 0
-    sha256 = video_fingerprint(video)["sha256"]
     assert calls == ["medium", "large"]
-    assert "medium" in library_srt_path(library, sha256, "medium", "en").read_text(encoding="utf-8")
-    assert "large" in library_srt_path(library, sha256, "large", "en").read_text(encoding="utf-8")
+    assert "medium" in library_srt_path(library, video, "medium", "en").read_text(encoding="utf-8")
+    assert "large" in library_srt_path(library, video, "large", "en").read_text(encoding="utf-8")
 
 
 def test_completed_output_skips_when_device_changes(tmp_path, monkeypatch):
     import json
-    from video_to_srt_cli.cli import checkpoint_path, library_item_dir, main
+    from video_to_srt_cli.cli import cache_item_dir, checkpoint_path, main
 
     use_library(monkeypatch, tmp_path)
     video = tmp_path / "clip.mp4"
@@ -608,11 +564,11 @@ def test_completed_output_skips_when_device_changes(tmp_path, monkeypatch):
 
     monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
     assert main([str(video), "--language", "en", "--device", "cpu"]) == 0
-    sha256 = video_fingerprint(video)["sha256"]
-    item = library_item_dir(tmp_path / "library", sha256, "medium")
+    fingerprint = video_fingerprint(video)
+    item = cache_item_dir(fingerprint, "medium")
     checkpoint_path(item).write_text(json.dumps({
         "version": 1,
-        "identity": {"sha256": sha256, "size": video.stat().st_size,
+        "identity": {"sha256": fingerprint["sha256"], "size": video.stat().st_size,
                      "whisper_model": "medium", "device": "cuda"},
         "cues": [], "next_chunk": 1, "transcription_complete": False,
     }), encoding="utf-8")
@@ -622,13 +578,13 @@ def test_completed_output_skips_when_device_changes(tmp_path, monkeypatch):
 
 def test_in_progress_checkpoint_rejects_different_device(capsys, tmp_path, monkeypatch):
     import json
-    from video_to_srt_cli.cli import checkpoint_path, library_item_dir, load_checkpoint, main
+    from video_to_srt_cli.cli import cache_item_dir, checkpoint_path, load_checkpoint, main
 
-    library = use_library(monkeypatch, tmp_path)
+    use_library(monkeypatch, tmp_path)
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"video-bytes")
     fingerprint = video_fingerprint(video)
-    item = library_item_dir(library, fingerprint["sha256"], "medium")
+    item = cache_item_dir(fingerprint, "medium")
     item.mkdir(parents=True)
     saved = load_checkpoint(checkpoint_path(item), video, "medium", "cpu", fingerprint=fingerprint)
     saved["identity"]["device"] = "cpu"

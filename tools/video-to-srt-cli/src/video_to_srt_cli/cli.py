@@ -18,6 +18,7 @@ VIDEO_EXTENSIONS = {
 }
 LANGUAGE_FILENAMES = {"zh": "zh.srt", "en": "en.srt", "both": "bilingual.srt"}
 LIBRARY_ENV = "VIDEO_TO_SRT_LIBRARY"
+CACHE_ENV = "VIDEO_TO_SRT_CACHE"
 
 
 @dataclass
@@ -33,28 +34,92 @@ class OutputExistsError(ValueError):
 
 
 def library_root(root: Path | None = None) -> Path:
-    """Return the subtitle library root.
+    """Return the folder that stores finished SRT files.
 
-    Pass ``root`` from tests or callers. Otherwise the ``VIDEO_TO_SRT_LIBRARY``
-    environment variable overrides ``~/MyResource/video-to-srt``.
+    Pass ``root`` from tests or callers. Otherwise ``VIDEO_TO_SRT_LIBRARY``
+    overrides ``~/MyResource``.
     """
     if root is not None:
         return Path(root)
     override = os.getenv(LIBRARY_ENV)
     if override:
         return Path(override).expanduser()
-    return Path.home() / "MyResource" / "video-to-srt"
+    return Path.home() / "MyResource"
 
 
-def library_item_dir(root: Path, sha256: str, model_name: str) -> Path:
-    return root / "items" / sha256 / model_name
+def subtitle_dir_name(video: Path) -> str:
+    """Use the file name without its extension as the subtitle folder."""
+    return video.stem or video.name
 
 
-def library_srt_path(root: Path, sha256: str, model_name: str, language: str) -> Path:
+def library_video_dir(root: Path, video: Path, model_name: str,
+                      dir_name: str | None = None) -> Path:
+    """Group one video's SRT files under its name, then the recognition model."""
+    return root / (dir_name or subtitle_dir_name(video)) / _path_component(model_name)
+
+
+def library_srt_path(root: Path, video: Path, model_name: str, language: str,
+                     dir_name: str | None = None) -> Path:
     filename = LANGUAGE_FILENAMES.get(language)
     if filename is None:
         raise ValueError(f"不支持的字幕语言模式：{language}")
-    return library_item_dir(root, sha256, model_name) / filename
+    return library_video_dir(root, video, model_name, dir_name) / filename
+
+
+def output_names_path(fingerprint: dict) -> Path:
+    return cache_root() / fingerprint["sha256"] / "output-names.json"
+
+
+def load_output_names(fingerprint: dict) -> dict[str, str]:
+    path = output_names_path(fingerprint)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError(f"字幕目录名无法读取：{path}（{exc}）") from exc
+    raw = data.get("dirs") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        raise ValueError(f"字幕目录名格式无效：{path}")
+    return {str(source): str(name) for source, name in raw.items()
+            if isinstance(source, str) and isinstance(name, str)}
+
+
+def allocate_output_name(library: Path, video: Path, fingerprint: dict) -> str:
+    """Reuse this video's folder, or add -2, -3, … when the name is already taken."""
+    names = load_output_names(fingerprint)
+    source = str(video.resolve())
+    if source in names:
+        return names[source]
+    base = subtitle_dir_name(video)
+    used = set(names.values())
+    candidate = base
+    number = 2
+    while candidate in used or (library / candidate).exists():
+        candidate = f"{base}-{number}"
+        number += 1
+    names[source] = candidate
+    atomic_write_json(output_names_path(fingerprint), {"version": 1, "dirs": names})
+    return candidate
+
+
+def cache_root() -> Path:
+    """Return the folder for in-progress transcripts. Finished SRT files do not go here."""
+    override = os.getenv(CACHE_ENV)
+    if override:
+        return Path(override).expanduser()
+    xdg = os.getenv("XDG_CACHE_HOME")
+    base = Path(xdg) if xdg else Path.home() / ".cache"
+    return base / "video-to-srt"
+
+
+def _path_component(value: str) -> str:
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("._")
+    return cleaned or "default"
+
+
+def cache_item_dir(fingerprint: dict, model_name: str) -> Path:
+    return cache_root() / fingerprint["sha256"] / _path_component(model_name)
 
 
 def iter_videos(directory: Path):
@@ -62,23 +127,6 @@ def iter_videos(directory: Path):
     for path in sorted(directory.rglob("*")):
         if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS:
             yield path
-
-
-def index_path(root: Path) -> Path:
-    return root / "index.json"
-
-
-def load_index(root: Path) -> dict:
-    path = index_path(root)
-    if not path.exists():
-        return {}
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise ValueError(f"字幕库索引无法读取：{path}（{exc}）") from exc
-    if not isinstance(data, dict):
-        raise ValueError(f"字幕库索引格式无效：{path}")
-    return data
 
 
 def checkpoint_path(item: Path) -> Path:
@@ -113,7 +161,7 @@ def atomic_write_json(path: Path, value: dict) -> None:
     temporary_path.replace(path)
 
 
-def video_content_id(video: Path) -> dict:
+def video_fingerprint(video: Path) -> dict:
     stat = video.stat()
     digest = hashlib.sha256()
     with video.open("rb") as source:
@@ -158,53 +206,17 @@ def translation_identity_for(args) -> dict:
     }
 
 
-def model_record(index: dict, sha256: str, model_name: str) -> dict:
-    entry = index.get(sha256) or {}
-    models = entry.get("models") or {}
-    record = models.get(model_name) or {}
-    return record if isinstance(record, dict) else {}
-
-
-def recorded_outputs(record: dict) -> dict[str, Path]:
+def existing_srt_outputs(root: Path, video: Path, model_name: str,
+                         dir_name: str) -> dict[str, Path]:
     outputs = {}
-    raw_outputs = record.get("outputs") or {}
-    if not isinstance(raw_outputs, dict):
-        return outputs
-    for language, raw in raw_outputs.items():
-        if language not in LANGUAGE_FILENAMES or not isinstance(raw, str):
-            continue
-        path = Path(raw)
+    for language in LANGUAGE_FILENAMES:
+        path = library_srt_path(root, video, model_name, language, dir_name)
         if path.is_file():
             outputs[language] = path
     return outputs
 
 
-def update_library_index(root: Path, sha256: str, size: int, model_name: str,
-                         outputs: dict[str, Path], source: Path) -> dict:
-    """Record hash, model, output paths, and a newly seen source. Other models stay."""
-    index = load_index(root)
-    entry = index.setdefault(sha256, {"size": size, "models": {}})
-    entry["size"] = size
-    models = entry.setdefault("models", {})
-    current = models.setdefault(model_name, {
-        "whisper_model": model_name,
-        "outputs": {},
-        "sources": [],
-    })
-    current["whisper_model"] = model_name
-    stored_outputs = current.setdefault("outputs", {})
-    for language, path in outputs.items():
-        stored_outputs[language] = str(Path(path).resolve())
-    sources = current.setdefault("sources", [])
-    resolved = str(source.resolve())
-    if resolved not in sources:
-        sources.append(resolved)
-    atomic_write_json(index_path(root), index)
-    return current
-
-
-def load_stored_cues(item: Path, fingerprint: dict, model_name: str,
-                     translation_identity: dict | None) -> list[Cue] | None:
+def _read_cues_record(item: Path) -> dict | None:
     path = cues_store_path(item)
     if not path.exists():
         return None
@@ -212,10 +224,18 @@ def load_stored_cues(item: Path, fingerprint: dict, model_name: str,
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise ValueError(f"已保存的字幕台词无法读取：{path}（{exc}）") from exc
+    if not isinstance(data, dict) or not isinstance(data.get("cues"), list):
+        raise ValueError(f"已保存的字幕台词格式无效：{path}")
+    return data
+
+
+def load_stored_cues(item: Path, fingerprint: dict, model_name: str,
+                     translation_identity: dict | None) -> list[Cue] | None:
+    data = _read_cues_record(item)
+    if data is None:
+        return None
     if data.get("sha256") != fingerprint["sha256"] or data.get("whisper_model") != model_name:
         return None
-    if not isinstance(data.get("cues"), list):
-        raise ValueError(f"已保存的字幕台词格式无效：{path}")
     if data.get("translation_identity") != (translation_identity or {}):
         for cue in data["cues"]:
             if isinstance(cue, dict):
@@ -224,15 +244,52 @@ def load_stored_cues(item: Path, fingerprint: dict, model_name: str,
 
 
 def save_stored_cues(item: Path, cues: list[Cue], fingerprint: dict, model_name: str,
-                     translation_identity: dict | None) -> None:
-    atomic_write_json(cues_store_path(item), {
+                     translation_identity: dict | None, source: Path) -> list[str]:
+    path = cues_store_path(item)
+    current = _read_cues_record(item) if path.exists() else None
+    sources = []
+    if current is not None:
+        raw_sources = current.get("sources") or []
+        sources = [item for item in raw_sources if isinstance(item, str)]
+    resolved = str(source.resolve())
+    if resolved not in sources:
+        sources.append(resolved)
+    atomic_write_json(path, {
         "version": 1,
         "sha256": fingerprint["sha256"],
         "size": fingerprint["size"],
         "whisper_model": model_name,
         "translation_identity": translation_identity or {},
+        "sources": sources,
         "cues": [cue_to_dict(cue) for cue in cues],
     })
+    return sources
+
+
+def remembered_sources(item: Path, fingerprint: dict, model_name: str) -> list[str]:
+    data = _read_cues_record(item)
+    if data is None:
+        return []
+    if data.get("sha256") != fingerprint["sha256"] or data.get("whisper_model") != model_name:
+        return []
+    raw_sources = data.get("sources") or []
+    return [item for item in raw_sources if isinstance(item, str)]
+
+
+def remember_source(item: Path, fingerprint: dict, model_name: str, source: Path) -> list[str]:
+    data = _read_cues_record(item)
+    if data is None or data.get("sha256") != fingerprint["sha256"]:
+        return []
+    if data.get("whisper_model") != model_name:
+        return []
+    raw_sources = data.get("sources") or []
+    sources = [item for item in raw_sources if isinstance(item, str)]
+    resolved = str(source.resolve())
+    if resolved not in sources:
+        sources.append(resolved)
+        data["sources"] = sources
+        atomic_write_json(cues_store_path(item), data)
+    return sources
 
 
 def write_srt_file(destination: Path, cues: list[Cue], language: str) -> None:
@@ -259,25 +316,22 @@ def report_skipped(video: Path, previous_sources: list[str], outputs: list[Path]
 
 
 def process_one(video: Path, args, library: Path, languages: list[str]) -> dict:
-    """Transcribe one video, or skip it when the library already has the requested SRTs."""
+    """Transcribe one video, or reuse the cache when this file name already has the SRTs."""
     if not video.is_file():
         raise ValueError(f"视频不存在：{video}")
     fingerprint = video_fingerprint(video)
-    sha256 = fingerprint["sha256"]
     model_name = args.whisper_model
-    item = library_item_dir(library, sha256, model_name)
+    dir_name = allocate_output_name(library, video, fingerprint)
+    item = cache_item_dir(fingerprint, model_name)
     translation_identity = translation_identity_for(args)
-    record = model_record(load_index(library), sha256, model_name)
-    known_outputs = recorded_outputs(record)
-    raw_sources = record.get("sources") or []
-    sources = [source for source in raw_sources if isinstance(source, str)]
+    known_outputs = existing_srt_outputs(library, video, model_name, dir_name)
+    sources = remembered_sources(item, fingerprint, model_name)
     resolved_source = str(video.resolve())
     previous_sources = [source for source in sources if source != resolved_source]
     missing = [language for language in languages if language not in known_outputs]
     if not missing and not args.force:
         outputs = [known_outputs[language].resolve() for language in languages]
-        update_library_index(library, sha256, fingerprint["size"], model_name,
-                             {language: known_outputs[language] for language in languages}, video)
+        remember_source(item, fingerprint, model_name, video)
         report_skipped(video, previous_sources, outputs)
         result = {"status": "skipped", "video": str(video),
                   "outputs": [str(path) for path in outputs], "languages": languages}
@@ -305,6 +359,9 @@ def process_one(video: Path, args, library: Path, languages: list[str]) -> dict:
                               checkpoint_file=checkpoint_file)
     elif not args.force and not args.restart_transcription:
         cues = load_stored_cues(item, fingerprint, model_name, translation_identity)
+        if cues is not None:
+            print(f"该文件内容已有转写记录，跳过识别，使用 {len(cues)} 条字幕。",
+                  file=sys.stderr)
 
     if cues is None:
         if checkpoint_file.exists() and (args.force or args.restart_transcription):
@@ -335,15 +392,16 @@ def process_one(video: Path, args, library: Path, languages: list[str]) -> dict:
     write_languages = list(languages) if args.force else missing
     written: dict[str, Path] = {}
     for language in write_languages:
-        destination = (args.output if args.output is not None
-                       else library_srt_path(library, sha256, model_name, language))
+        destination = library_srt_path(library, video, model_name, language, dir_name)
         write_srt_file(destination, cues, language)
         written[language] = destination
-    save_stored_cues(item, cues, fingerprint, model_name, translation_identity)
+    if args.output is not None:
+        write_srt_file(args.output, cues, languages[0])
+        written[languages[0]] = args.output
+    save_stored_cues(item, cues, fingerprint, model_name, translation_identity, video)
     checkpoint_file.unlink(missing_ok=True)
     merged = dict(known_outputs)
     merged.update(written)
-    update_library_index(library, sha256, fingerprint["size"], model_name, merged, video)
     completed = [Path(merged[language]).resolve() for language in languages]
     return {"status": "success", "video": str(video),
             "outputs": [str(path) for path in completed],
@@ -713,8 +771,8 @@ def main(argv: list[str] | None = None) -> int:
                 "  describe        Print JSON CLI contract / 输出 JSON 命令契约\n\n"
                 "The PATH argument also works without 'generate'. A file is transcribed as-is; "
                 "a directory is scanned recursively. / 路径可直接传入。文件直接转写；目录会递归扫描。\n"
-                "Default SRT files are written to ~/MyResource/video-to-srt/items/<sha256>/<model>/. "
-                "/ 默认字幕写入 ~/MyResource/video-to-srt/items/<sha256>/<model>/。\n"
+                "Default SRT files are written to ~/MyResource/<name>/<model>/. "
+                "/ 默认字幕写入 ~/MyResource/<文件名不含扩展名>/<识别模型>/。重名时在末尾加 -2、-3。\n"
                 "Command aliases / 命令别名: video-to-srt | vts\n"
                 "Defaults / 默认: language=both, translator=codex, whisper-model=medium.\n"
                 "Exit codes / 退出码: 0 success or skipped / 成功或跳过; 1 processing error / 处理失败; "
@@ -771,15 +829,21 @@ def main(argv: list[str] | None = None) -> int:
                 "extensions": sorted(VIDEO_EXTENSIONS),
             },
             "library": {
-                "root": "~/MyResource/video-to-srt",
+                "root": "~/MyResource",
                 "env": LIBRARY_ENV,
-                "layout": "items/<sha256>/<whisper-model>/{zh.srt,en.srt,bilingual.srt}",
-                "index": "index.json",
-                "index_shape": "sha256 -> {size, models: {whisper_model -> {whisper_model, outputs, sources}}}",
-                "skip": "Skip transcription and translation when the same sha256, same whisper model, and every requested language SRT already exist. A different model uses another subdirectory.",
-                "missing_language": "Reuse stored English cues and translate; do not run whisper again.",
-                "custom_output": "Single-file -o writes that path and records it in the index. Directory mode rejects -o.",
+                "layout": "<stem>/<whisper-model>/{zh.srt,en.srt,bilingual.srt}",
+                "duplicate_names": "If <stem> is taken, use <stem>-2, <stem>-3, and so on.",
+                "contents": "finished SRT files only",
+                "skip": "Skip transcription and translation when this file name already has every requested SRT for the whisper model.",
+                "missing_language": "Reuse cached English cues and translate; do not run whisper again.",
+                "custom_output": "Single-file -o also writes that path. Directory mode rejects -o.",
                 "legacy_srt": "SRT files beside the video are not imported.",
+            },
+            "cache": {
+                "root": "~/.cache/video-to-srt",
+                "env": CACHE_ENV,
+                "layout": "<sha256>/output-names.json and <sha256>/<whisper-model>/{checkpoint.json,cues.json}",
+                "contents": "in-progress checkpoint and saved cues; not finished SRT files",
             },
             "arguments": {
                 "video": {"type": "path", "required": True,
@@ -796,7 +860,7 @@ def main(argv: list[str] | None = None) -> int:
                 "api_model": {"flag": "--api-model", "short_flag": "-M", "default": "SUBTITLE_API_MODEL"},
                 "batch_size": {"flag": "--batch-size", "short_flag": "-b", "type": "integer", "default": 20},
                 "output": {"flag": "--output", "short_flag": "-o", "type": "path",
-                           "default": "library items/<sha256>/<whisper-model>/<language>.srt",
+                           "default": "~/MyResource/<stem>/<whisper-model>/<language>.srt",
                            "directory": "rejected"},
                 "force": {"flag": "--force", "short_flag": "-f", "type": "boolean", "default": False},
                 "restart_transcription": {"flag": "--restart-transcription", "short_flag": "-r", "type": "boolean", "default": False},
@@ -818,11 +882,12 @@ def main(argv: list[str] | None = None) -> int:
             "error_json_stderr": {"flag": "--json-errors", "shape": {"status": "error", "error": "message"}},
             "progress_stderr": "human-readable progress lines; skips include the previously seen path and historical SRT paths",
             "checkpoint": {
-                "path_pattern": "<library>/items/<sha256>/<whisper-model>/checkpoint.json",
+                "path_pattern": "~/.cache/video-to-srt/<sha256>/<whisper-model>/checkpoint.json",
                 "identity": ["sha256", "size", "whisper_model", "device"],
                 "saved_after": ["each transcription window", "each translation batch"],
                 "resume": "automatic when file hash, whisper model, and device match; the absolute path is not required",
-                "completed_outputs": "skipped when hash and whisper model match and requested SRTs exist, even if device differs",
+                "completed_outputs": "skipped when this file name already has the requested SRTs for the whisper model, even if device differs",
+                "removed_after_success": True,
             },
             "exit_codes": {"0": "success or skipped", "1": "processing error", "2": "argument or configuration error"},
         }, ensure_ascii=False))

@@ -38,37 +38,33 @@ Generate all three files in one transcription and translation run:
 video-to-srt --all-languages video.mp4
 ```
 
-This writes `zh.srt`, `en.srt`, and `bilingual.srt` under the library directory for that file and model.
+This writes `zh.srt`, `en.srt`, and `bilingual.srt` under that video's file name.
 
-## Subtitle library
+## Finished subtitles
 
-Finished subtitles are not written next to the video. The default directory is `~/MyResource/video-to-srt`. Set `VIDEO_TO_SRT_LIBRARY` to use another directory (tests use this so they do not write to your home folder).
-
-Each file is identified by the SHA-256 of its full contents:
+Finished subtitles go to `~/MyResource` unless `VIDEO_TO_SRT_LIBRARY` is set. That folder contains only `.srt` files. One video's subtitles are grouped by its file name, with a subdirectory per recognition model:
 
 ```text
-~/MyResource/video-to-srt/items/<sha256>/<whisper-model>/zh.srt
-~/MyResource/video-to-srt/items/<sha256>/<whisper-model>/en.srt
-~/MyResource/video-to-srt/items/<sha256>/<whisper-model>/bilingual.srt
+~/MyResource/video/medium/zh.srt
+~/MyResource/video/medium/en.srt
+~/MyResource/video/medium/bilingual.srt
 ```
 
-`index.json` in the library root maps each hash to its size and, per whisper model, the output paths and source paths that have been seen. Writes are atomic. A different whisper model gets its own subdirectory and does not replace the other model.
+The folder name leaves off the extension. If that name is already used, the next video gets `video-2`, then `video-3`. Running the same video again keeps its original folder.
 
-When the same hash, the same model, and every requested language file already exist, transcription and translation are skipped. The program prints that on stderr, names a previously seen path when there is one, and prints the existing SRT paths. It does not copy another SRT. The new source path is added to the index. Subtitles that already sit beside a video are not imported; only results recorded in this library are skipped.
+If that file name already has every requested language, transcription and translation are skipped. A copy with another file name gets its own folder, but the same bytes are not recognized again. A missing language is translated from the cached English cues. Changing `--device` does not redo a finished result. `--force` overwrites and transcribes again.
 
-If the same content is missing a requested language, whisper is not run again. Stored English cues are translated and only the missing SRT files are written. Changing `--device` does not redo a finished result. `--force` overwrites and transcribes again.
+`-o` is only for one file and one language, and writes that extra path. Directory mode rejects `-o`. In a directory, one failure does not stop the remaining files. The exit code is `1` if any file failed, and `0` if every file succeeded or was skipped.
 
-`-o` / `--output` is only for one file and one language. That path is written and recorded in the index, so a later identical file is skipped and pointed at it. Directory mode rejects `-o`, because one path cannot hold every video. In a directory, one failure does not stop the remaining files. The exit code is `1` if any file failed, and `0` if every file succeeded or was skipped. `--json-output` on a directory lists each file as `success`, `skipped`, or `error`.
+## Transcription progress
 
-## Reuse transcription by file content
-
-The in-progress checkpoint is `<library>/items/<sha256>/<whisper-model>/checkpoint.json`, next to the subtitles, not beside the video. It saves after each 60-second transcription window and each completed translation batch. Rerunning resumes automatically. The checkpoint identity is the file hash, size, whisper model, and device, so a renamed or copied file can continue. It does not require the same absolute path. A device mismatch on an unfinished checkpoint is still an error. The checkpoint is removed after the requested SRT files are written. Use `--restart-transcription` to discard an unfinished checkpoint. `--force` starts over even when finished subtitles already exist.
+Progress files live in `~/.cache/video-to-srt/<sha256>/<whisper-model>/`. Set `VIDEO_TO_SRT_CACHE` to move that directory. `checkpoint.json` stores an unfinished run and is deleted after the SRT files are written. `cues.json` keeps the recognized and translated cues so the same bytes can be reused. Both are saved after each 60-second window and each translation batch. The checkpoint identity is the file hash, size, whisper model, and device. A device mismatch on an unfinished checkpoint is still an error. `--restart-transcription` discards an unfinished checkpoint. `--force` starts over even when finished subtitles already exist.
 
 ```bash
 video-to-srt --all-languages --codex-model gpt-6-luna /path/to/video.mp4
 ```
 
-Add `--restart-transcription` to discard the saved transcript for this content and start over. A corrupt record, or one that does not match the content, model, and device, is kept and reported. A legacy `视频名.video-to-srt.json` beside the video is imported once when its content hash, model, and device match, then removed.
+A corrupt checkpoint, or one that does not match the content, model, and device, is kept and reported. Use `--restart-transcription` to discard it and start over. `--force` redoes finished subtitles and is not a repair for a corrupt checkpoint.
 
 Use `--translator cursor` with a signed-in Cursor CLI. The optional `--translator api` mode requires `SUBTITLE_API_KEY` and `SUBTITLE_API_MODEL`, and accepts `SUBTITLE_API_URL` for compatible endpoints. The default bilingual file is `bilingual.srt` in the library. Use `-o` for one video and `--force` to overwrite a finished result. See [中文说明](README.zh.md).
 
