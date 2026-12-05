@@ -10,8 +10,8 @@ requires-python = ">=3.10"
 dependencies = ["faster-whisper>=1.1,<2", "socksio>=1.0,<2"]
 
 [project.scripts]
-video-to-srt = "video_zh_srt.cli:main"
-vts = "video_zh_srt.cli:main"
+video-to-srt = "video_to_srt_cli.cli:main"
+vts = "video_to_srt_cli.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
