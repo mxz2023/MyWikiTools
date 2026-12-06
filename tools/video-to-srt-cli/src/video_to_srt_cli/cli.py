@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -263,20 +264,11 @@ def colorize(text: str) -> str:
 
 
 def format_duration(seconds: float) -> str:
-    """Format a finished run as hours, minutes, and seconds."""
-    if seconds < 1:
-        return "不到 1 秒"
-    whole = int(seconds)
+    """Format a finished run as hh:mm:ss."""
+    whole = max(0, int(seconds))
     hours, remainder = divmod(whole, 3600)
     minutes, secs = divmod(remainder, 60)
-    parts = []
-    if hours:
-        parts.append(f"{hours} 小时")
-    if minutes:
-        parts.append(f"{minutes} 分")
-    if secs or not parts:
-        parts.append(f"{secs} 秒")
-    return " ".join(parts)
+    return f"{hours:02d}:{minutes:02d}:{secs:02d}"
 
 
 def cache_root() -> Path:
@@ -555,6 +547,7 @@ def process_one(video: Path, args, library: Path, languages: list[str]) -> dict:
             result["matched_source"] = previous_sources[0]
         return result
 
+    progress(f"转写，开始 {colorize(datetime.now().strftime('%H:%M:%S'))}")
     if args.output is not None and args.output.exists() and not args.force:
         raise OutputExistsError(f"输出已存在：{args.output}；如需覆盖，使用 --force")
 
@@ -618,7 +611,10 @@ def process_one(video: Path, args, library: Path, languages: list[str]) -> dict:
     merged.update(written)
     completed = [Path(merged[language]).resolve() for language in languages]
     elapsed = time.perf_counter() - started
-    progress(f"转写完成，用时 {colorize(format_duration(elapsed))}")
+    finished = datetime.now().strftime("%H:%M:%S")
+    progress(
+        f"转写完成，结束 {colorize(finished)}，用时 {colorize(format_duration(elapsed))}"
+    )
     return {"status": "success", "video": str(video),
             "outputs": [str(path) for path in completed],
             "cue_count": len(cues), "languages": languages,
@@ -875,6 +871,21 @@ def normalize_cues(cues: list[Cue]) -> list[Cue]:
     return merged
 
 
+def transcribe_window(model, audio, *, vad_filter: bool):
+    """Transcribe one clip. A bad word-alignment falls back to sentence times."""
+    def run(word_timestamps: bool):
+        segments, _info = model.transcribe(
+            audio, language="en", vad_filter=vad_filter, beam_size=5,
+            word_timestamps=word_timestamps, condition_on_previous_text=False)
+        return list(segments)
+
+    try:
+        return run(True)
+    except IndexError:
+        progress("这一小段词级对齐失败，改为按整句时间继续。")
+        return run(False)
+
+
 def transcribe_chunks(model, audio, window_seconds: int = 60,
                       context_seconds: int = 5, rescue_vad: bool = True,
                       checkpoint: dict | None = None,
@@ -893,9 +904,7 @@ def transcribe_chunks(model, audio, window_seconds: int = 60,
         clip_start = max(0, core_start - context_seconds)
         clip_end = min(duration, core_start + window_seconds + context_seconds)
         clip = audio[round(clip_start * sample_rate):round(clip_end * sample_rate)]
-        segments, _ = model.transcribe(clip, language="en", vad_filter=True,
-                                       beam_size=5, word_timestamps=True,
-                                       condition_on_previous_text=False)
+        segments = transcribe_window(model, clip, vad_filter=True)
         core_end = min(duration, core_start + window_seconds)
         core_cues = []
         for segment in segments:
@@ -918,9 +927,7 @@ def transcribe_chunks(model, audio, window_seconds: int = 60,
                 rescue_start = max(clip_start, gap_start - 1)
                 rescue_end = min(clip_end, gap_end + 1)
                 rescue_audio = audio[round(rescue_start * sample_rate):round(rescue_end * sample_rate)]
-                rescue_segments, _ = model.transcribe(
-                    rescue_audio, language="en", vad_filter=False, beam_size=5,
-                    word_timestamps=True, condition_on_previous_text=False)
+                rescue_segments = transcribe_window(model, rescue_audio, vad_filter=False)
                 for segment in rescue_segments:
                     for cue in segment_to_cues(segment, rescue_start):
                         midpoint = (cue.start + cue.end) / 2
@@ -1204,7 +1211,7 @@ def main(argv: list[str] | None = None) -> int:
                     results.append({"status": "error", "video": str(video), "error": str(exc)})
                     _report_processing_error(video, exc, args.json_output, json_errors)
                 except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired,
-                        ValueError, KeyError, ImportError) as exc:
+                        ValueError, KeyError, ImportError, IndexError) as exc:
                     if _process_was_interrupted(exc):
                         interrupted.append(video)
                         break
@@ -1228,7 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
                         produced.append({"status": "error", "video": str(video), "error": str(exc)})
                         _report_processing_error(video, exc, args.json_output, json_errors)
                     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired,
-                            ValueError, KeyError, ImportError) as exc:
+                            ValueError, KeyError, ImportError, IndexError) as exc:
                         if _process_was_interrupted(exc):
                             _STOP.set()
                             produced.append(("__interrupt__", video))

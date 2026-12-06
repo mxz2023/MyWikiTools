@@ -14,20 +14,21 @@ def test_duration_is_cyan_on_a_terminal(monkeypatch):
     import sys
     monkeypatch.delenv("NO_COLOR", raising=False)
     monkeypatch.setattr(sys.stderr, "isatty", lambda: True)
-    assert colorize("3 分 12 秒") == "\033[1;36m3 分 12 秒\033[0m"
+    assert colorize("00:03:12") == "\033[1;36m00:03:12\033[0m"
 
 
 def test_duration_stays_plain_without_a_terminal(monkeypatch):
     monkeypatch.setenv("NO_COLOR", "1")
-    assert colorize("3 分 12 秒") == "3 分 12 秒"
+    assert colorize("00:03:12") == "00:03:12"
 
 
 def test_format_duration_uses_hours_minutes_and_seconds():
-    assert format_duration(0.4) == "不到 1 秒"
-    assert format_duration(45) == "45 秒"
-    assert format_duration(192) == "3 分 12 秒"
-    assert format_duration(3600) == "1 小时"
-    assert format_duration(3665) == "1 小时 1 分 5 秒"
+    assert format_duration(0.4) == "00:00:00"
+    assert format_duration(45) == "00:00:45"
+    assert format_duration(192) == "00:03:12"
+    assert format_duration(543) == "00:09:03"
+    assert format_duration(3600) == "01:00:00"
+    assert format_duration(3665) == "01:01:05"
 
 
 def use_library(monkeypatch, tmp_path):
@@ -285,6 +286,32 @@ def test_transcription_checkpoint_resumes_at_next_window(tmp_path):
     assert saved["next_chunk"] == 2
 
 
+def test_word_alignment_failure_falls_back_to_sentence_times(capsys):
+    import numpy as np
+    from types import SimpleNamespace
+
+    class Model:
+        def __init__(self):
+            self.word_timestamps = []
+
+        def transcribe(self, audio, **kwargs):
+            self.word_timestamps.append(kwargs["word_timestamps"])
+            if kwargs["word_timestamps"]:
+                def broken():
+                    raise IndexError(
+                        "boolean index did not match indexed array along axis 0")
+                    yield
+                return broken(), None
+            return iter([SimpleNamespace(start=0.2, end=0.8, text=" hello", words=None)]), None
+
+    model = Model()
+    cues = transcribe_chunks(model, np.zeros(6 * 16000, dtype=np.float32),
+                             window_seconds=6, context_seconds=0, rescue_vad=False)
+    assert model.word_timestamps == [True, False]
+    assert [cue.english for cue in cues] == ["hello"]
+    assert "改为按整句时间继续" in capsys.readouterr().err
+
+
 def test_codex_translation_uses_read_only_and_result_file(tmp_path, monkeypatch):
     calls = []
 
@@ -535,7 +562,8 @@ def test_identical_bytes_are_transcribed_once(capsys, tmp_path, monkeypatch):
     assert [item["status"] for item in second_result["results"]] == ["skipped", "skipped"]
     assert second_result["results"][1]["matched_source"] == str(first.resolve())
     assert "已转写，跳过" in second_pass.err
-    assert "转写完成，用时" not in second_pass.err
+    assert "转写，开始" not in second_pass.err
+    assert "转写完成，结束" not in second_pass.err
     assert calls == [first]
 
 
@@ -750,8 +778,11 @@ def test_directory_transcribes_different_files_together(capsys, tmp_path, monkey
     assert "同时转写 2 个视频" in captured.err
     assert "a.mp4 已转写 60/120 秒" in captured.err
     assert "b.mp4 已转写 60/120 秒" in captured.err
-    assert "a.mp4 转写完成，用时" in captured.err
-    assert "b.mp4 转写完成，用时" in captured.err
+    assert "a.mp4 转写，开始 " in captured.err
+    assert "b.mp4 转写，开始 " in captured.err
+    assert "a.mp4 转写完成，结束 " in captured.err
+    assert "b.mp4 转写完成，结束 " in captured.err
+    assert "，用时 00:00:" in captured.err
 
 
 def test_immediate_stop_releases_the_semaphore(monkeypatch, capsys):
