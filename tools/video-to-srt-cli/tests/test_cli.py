@@ -70,7 +70,7 @@ def test_plain_srt_name_is_renamed_to_include_the_video(capsys, tmp_path, monkey
     def fail_if_called(*args, **kwargs):
         raise AssertionError("不应重新转写")
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fail_if_called)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fail_if_called)
     assert main([str(video), "--language", "both"]) == 0
     assert (library / "字幕" / "偷情1.medium.bilingual.srt").read_text(encoding="utf-8") == "old-subtitle"
     assert not (folder / "bilingual.srt").exists()
@@ -89,7 +89,7 @@ def test_duplicate_stem_appends_a_number(capsys, tmp_path, monkeypatch):
     second.parent.mkdir()
     first.write_bytes(b"first-video")
     second.write_bytes(b"second-video")
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe",
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe",
                         lambda *args, **kwargs: [Cue(0, 1, "hello", "你好")])
     assert main([str(tmp_path), "--language", "en", "--workers", "1"]) == 0
     assert (library / "字幕" / "clip.medium.en.srt").is_file()
@@ -127,7 +127,7 @@ def test_json_result_contains_output_paths_and_counts(capsys, tmp_path, monkeypa
     library = use_library(monkeypatch, tmp_path)
     video = tmp_path / "clip.mp4"
     video.touch()
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", lambda *args, **kwargs: [Cue(0, 1, "hello", "你好")])
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", lambda *args, **kwargs: [Cue(0, 1, "hello", "你好")])
     code = main([str(video), "--language", "en", "--json-output"])
     assert code == 0
     result = json.loads(capsys.readouterr().out)
@@ -191,6 +191,13 @@ def test_srt_uses_original_times_and_bilingual_text():
     assert format_srt(cues, "zh").splitlines()[2] == "你好"
 
 
+def test_chinese_subtitle_can_be_simplified_or_traditional():
+    cues = [Cue(0, 1, "hello", "當年被愛情沖昏了頭")]
+    assert format_srt(cues, "zh").splitlines()[2] == "当年被爱情冲昏了头"
+    assert format_srt(cues, "both").splitlines()[2] == "当年被爱情冲昏了头"
+    assert format_srt(cues, "zht").splitlines()[2] == "當年被愛情沖昏了頭"
+
+
 def test_srt_postcheck_merges_overlapping_bilingual_entries():
     cues = [Cue(890.84, 891.2, "It's okay.", "没关系。"),
             Cue(891.48, 891.6, "too easy", "太轻松了"),
@@ -238,7 +245,7 @@ def test_translation_batch_splits_and_retries_malformed_response(tmp_path, monke
             raise ValueError("翻译条目数量与英文字幕数量不一致")
         return [f"译:{lines[0]}"]
 
-    monkeypatch.setattr("video_to_srt_cli.cli.translate_with_agent", fake_translate)
+    monkeypatch.setattr("video_to_srt_cli.translate.translate_with_agent", fake_translate)
     assert translate_with_retry(["one", "two", "three", "four"], "codex", tmp_path,
                                 batch_label="2") == ["译:one", "译:two", "译:three", "译:four"]
     assert calls == [["one", "two", "three", "four"], ["one", "two"], ["one"],
@@ -251,7 +258,7 @@ def test_translation_single_item_error_identifies_batch_and_source(tmp_path, mon
     def fake_translate(*args, **kwargs):
         raise ValueError("JSON 输出无效")
 
-    monkeypatch.setattr("video_to_srt_cli.cli.translate_with_agent", fake_translate)
+    monkeypatch.setattr("video_to_srt_cli.translate.translate_with_agent", fake_translate)
     with pytest.raises(ValueError, match=r"批次 3.*英文原文：hello"):
         translate_with_retry(["hello"], "codex", tmp_path, batch_label="3")
 
@@ -320,7 +327,7 @@ def test_codex_translation_uses_read_only_and_result_file(tmp_path, monkeypatch)
         result_file = Path(command[command.index("--output-last-message") + 1])
         result_file.write_text('{"translations":["你好"]}', encoding="utf-8")
 
-    monkeypatch.setattr("video_to_srt_cli.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("video_to_srt_cli.translate.subprocess.run", fake_run)
     assert translate_with_agent(["Hello"], "codex", tmp_path) == ["你好"]
     command, kwargs = calls[0]
     assert command[:2] == ["codex", "exec"]
@@ -336,7 +343,7 @@ def test_codex_translation_accepts_model_override(tmp_path, monkeypatch):
         Path(command[command.index("--output-last-message") + 1]).write_text(
             '{"translations":["你好"]}', encoding="utf-8")
 
-    monkeypatch.setattr("video_to_srt_cli.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("video_to_srt_cli.translate.subprocess.run", fake_run)
     translate_with_agent(["Hello"], "codex", tmp_path, model="gpt-6-luna")
     assert captured[captured.index("--model") + 1] == "gpt-6-luna"
 
@@ -349,7 +356,7 @@ def test_cursor_translation_reads_final_result(tmp_path, monkeypatch):
         assert "--mode=ask" in command
         return Result()
 
-    monkeypatch.setattr("video_to_srt_cli.cli.subprocess.run", fake_run)
+    monkeypatch.setattr("video_to_srt_cli.translate.subprocess.run", fake_run)
     assert translate_with_agent(["Hello"], "cursor", tmp_path) == ["你好"]
 
 
@@ -486,6 +493,7 @@ def test_transcribe_uses_home_model_cache(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     from video_to_srt_cli import cli
+    from video_to_srt_cli import transcribe as asr
 
     model_calls = []
 
@@ -495,9 +503,9 @@ def test_transcribe_uses_home_model_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=load_model))
     monkeypatch.setitem(sys.modules, "numpy", SimpleNamespace(fromfile=lambda *a, **kw: [], float32="float32"))
-    monkeypatch.setattr(cli.subprocess, "run",
+    monkeypatch.setattr(asr.subprocess, "run",
                         lambda *a, **kw: SimpleNamespace(check_returncode=lambda: None))
-    monkeypatch.setattr(cli, "transcribe_chunks", lambda *a, **kw: [])
+    monkeypatch.setattr(asr, "transcribe_chunks", lambda *a, **kw: [])
 
     cli.transcribe(tmp_path / "video.mp4", "medium", "cpu")
 
@@ -541,7 +549,7 @@ def test_identical_bytes_are_transcribed_once(capsys, tmp_path, monkeypatch):
         calls.append(video)
         return [Cue(0, 1, "hello", "你好")]
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
     assert main([str(root), "--language", "en", "--json-output"]) == 0
     captured = capsys.readouterr()
     result = json.loads(captured.out)
@@ -574,7 +582,7 @@ def test_renamed_video_keeps_one_subtitle(capsys, tmp_path, monkeypatch):
     video = tmp_path / "old.mp4"
     video.write_bytes(b"same-bytes")
     calls = []
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe",
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe",
                         lambda *args, **kwargs: calls.append(1) or [Cue(0, 1, "hello", "你好")])
     assert main([str(video), "--language", "en"]) == 0
     renamed = tmp_path / "new.mp4"
@@ -602,8 +610,8 @@ def test_missing_language_does_not_transcribe_again(capsys, tmp_path, monkeypatc
         for cue in cues:
             cue.chinese = "你好"
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
-    monkeypatch.setattr("video_to_srt_cli.cli.translate_cues", fake_translate)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
+    monkeypatch.setattr("video_to_srt_cli.capabilities.translate_cues", fake_translate)
     assert main([str(video), "--language", "en", "--device", "cpu"]) == 0
     assert main([str(video), "--language", "zh", "--device", "cuda"]) == 0
     assert calls == ["cpu"]
@@ -642,7 +650,7 @@ def test_custom_output_is_recorded_and_later_copy_skips(capsys, tmp_path, monkey
         calls.append(video)
         return [Cue(0, 1, "hello", "你好")]
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
     assert main([str(video), "--language", "en", "-o", str(custom)]) == 0
     assert custom.is_file()
     assert library_srt_path(library, video, "medium", "en").is_file()
@@ -667,7 +675,7 @@ def test_different_whisper_model_keeps_its_own_directory(tmp_path, monkeypatch):
         calls.append(model_name)
         return [Cue(0, 1, model_name, "你好")]
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
     assert main([str(video), "--language", "en", "--whisper-model", "medium"]) == 0
     assert main([str(video), "--language", "en", "--whisper-model", "large"]) == 0
     assert calls == ["medium", "large"]
@@ -688,7 +696,7 @@ def test_completed_output_skips_when_device_changes(tmp_path, monkeypatch):
         calls.append(device)
         return [Cue(0, 1, "hello", "你好")]
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
     assert main([str(video), "--language", "en", "--device", "cpu"]) == 0
     fingerprint = video_fingerprint(video)
     item = cache_item_dir(fingerprint, "medium")
@@ -738,7 +746,7 @@ def test_directory_continues_after_one_failure(capsys, tmp_path, monkeypatch):
             raise ValueError("识别失败")
         return [Cue(0, 1, "hello", "你好")]
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
     code = main([str(root), "--language", "en", "--json-output"])
     assert code == 1
     result = json.loads(capsys.readouterr().out)
@@ -771,7 +779,7 @@ def test_directory_transcribes_different_files_together(capsys, tmp_path, monkey
             state["active"] -= 1
         return [Cue(0, 1, "hello", "你好")]
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
     assert main([str(root), "--language", "en", "--workers", "2"]) == 0
     captured = capsys.readouterr()
     assert state["peak"] == 2
@@ -788,18 +796,18 @@ def test_directory_transcribes_different_files_together(capsys, tmp_path, monkey
 def test_immediate_stop_releases_the_semaphore(monkeypatch, capsys):
     import multiprocessing.util as mp_util
     from multiprocessing import RLock
-    from video_to_srt_cli import cli
+    from video_to_srt_cli import interrupt
 
     RLock()
 
     def fake_exit(code):
         raise SystemExit(code)
 
-    monkeypatch.setattr(cli.os, "_exit", fake_exit)
-    cli._EXITING = False
+    monkeypatch.setattr(interrupt.os, "_exit", fake_exit)
+    interrupt._EXITING = False
     try:
         with pytest.raises(SystemExit) as caught:
-            cli._finish_immediately(130)
+            interrupt._finish_immediately(130)
         assert caught.value.code == 130
         captured = capsys.readouterr()
         assert "leaked semaphore" not in captured.err
@@ -807,13 +815,13 @@ def test_immediate_stop_releases_the_semaphore(monkeypatch, capsys):
         assert "Traceback" not in captured.err
     finally:
         mp_util._exiting = False
-        cli._EXITING = False
+        interrupt._EXITING = False
 
 
 def test_immediate_stop_leaves_running_threads_alone(monkeypatch):
     import threading
     import multiprocessing.util as mp_util
-    from video_to_srt_cli import cli
+    from video_to_srt_cli import interrupt
 
     started = threading.Event()
     release = threading.Event()
@@ -829,18 +837,18 @@ def test_immediate_stop_leaves_running_threads_alone(monkeypatch):
     def fake_exit(code):
         raise SystemExit(code)
 
-    monkeypatch.setattr(cli.os, "_exit", fake_exit)
-    cli._EXITING = False
+    monkeypatch.setattr(interrupt.os, "_exit", fake_exit)
+    interrupt._EXITING = False
     try:
         with pytest.raises(SystemExit) as caught:
-            cli._finish_immediately(130)
+            interrupt._finish_immediately(130)
         assert caught.value.code == 130
         assert thread.is_alive()
     finally:
         release.set()
         thread.join()
         mp_util._exiting = False
-        cli._EXITING = False
+        interrupt._EXITING = False
 
 
 def test_parallel_ctrl_c_stops_without_traceback(capsys, tmp_path, monkeypatch):
@@ -869,7 +877,7 @@ def test_parallel_ctrl_c_stops_without_traceback(capsys, tmp_path, monkeypatch):
         time.sleep(0.2)
         return [Cue(0, 1, "hello", "你好")]
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
     code = main([str(root), "--language", "en", "--workers", "2", "--json-output", "--json-errors"])
     assert code == 130
     assert "c.mp4" not in seen
@@ -890,13 +898,13 @@ def test_ctrl_c_during_translation_is_not_a_failure(capsys, tmp_path, monkeypatc
     use_library(monkeypatch, tmp_path)
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"video-bytes")
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe",
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe",
                         lambda *args, **kwargs: [Cue(0, 1, "hello", "")])
 
     def stopped_translator(command, **kwargs):
         return subprocess.CompletedProcess(command, -signal.SIGINT)
 
-    monkeypatch.setattr("video_to_srt_cli.cli.subprocess.run", stopped_translator)
+    monkeypatch.setattr("video_to_srt_cli.translate.subprocess.run", stopped_translator)
     code = main([str(video), "--language", "zh", "--workers", "1"])
     assert code == 130
     captured = capsys.readouterr()
@@ -917,7 +925,7 @@ def test_ctrl_c_while_hashing_has_no_traceback(capsys, tmp_path, monkeypatch):
     def interrupted_hash(path):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("video_to_srt_cli.cli.video_fingerprint", interrupted_hash)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.video_fingerprint", interrupted_hash)
     code = main([str(video), "--language", "en", "--json-output", "--json-errors"])
     assert code == 130
     captured = capsys.readouterr()
@@ -946,7 +954,7 @@ def test_ctrl_c_stops_without_traceback(capsys, tmp_path, monkeypatch):
             raise KeyboardInterrupt
         return [Cue(0, 1, "hello", "你好")]
 
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe", fake_transcribe)
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
     code = main([str(root), "--language", "en", "--workers", "1", "--json-output", "--json-errors"])
     assert code == 130
     assert seen == ["a.mp4", "b.mp4"]
@@ -966,6 +974,179 @@ def test_single_file_is_not_rejected_by_extension(tmp_path, monkeypatch):
     use_library(monkeypatch, tmp_path)
     video = tmp_path / "clip.bin"
     video.write_bytes(b"not-a-known-extension")
-    monkeypatch.setattr("video_to_srt_cli.cli.transcribe",
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe",
                         lambda *args, **kwargs: [Cue(0, 1, "hello", "你好")])
     assert main([str(video), "--language", "en"]) == 0
+
+
+def test_subtitle_targets_follow_registered_formats():
+    from video_to_srt_cli.capabilities import translation_targets
+    assert translation_targets("en", ["en"]) == []
+    assert translation_targets("en", ["zh", "both"]) == ["zh"]
+
+
+def test_saved_english_cue_keeps_the_old_fields():
+    from video_to_srt_cli.cues import cue_from_dict, cue_to_dict
+    saved = cue_to_dict(Cue(0, 1, "hello", "你好"))
+    assert saved == {"start": 0, "end": 1, "english": "hello", "chinese": "你好"}
+    assert cue_from_dict(saved).line("zh") == "你好"
+
+
+def test_a_named_language_is_heard_as_that_language_only(capsys, tmp_path):
+    import json
+    from video_to_srt_cli.cli import main
+
+    with pytest.raises(SystemExit) as rejected:
+        main([str(tmp_path / "clip.mp4"), "--source-language", "xx", "-e"])
+    assert rejected.value.code == 2
+    capsys.readouterr()
+    with pytest.raises(SystemExit) as missing:
+        main([str(tmp_path / "clip.mp4"), "--source-language", "ja", "-e"])
+    assert missing.value.code == 2
+    assert "路径不存在" in json.loads(capsys.readouterr().err)["error"]
+
+
+def _heard_lines():
+    from video_to_srt_cli.cues import Cue
+    first = Cue(0, 1, "", source_language="zh")
+    first.set_line("zh", "你好")
+    second = Cue(1, 2, "hello", source_language="en")
+    third = Cue(2, 3, "", source_language="zh")
+    third.set_line("zh", "谢谢")
+    return [first, second, third]
+
+
+def test_mixed_lines_fill_only_the_chosen_languages(monkeypatch):
+    from types import SimpleNamespace
+    from video_to_srt_cli.capabilities import run_translations
+    from video_to_srt_cli.srt import format_srt
+
+    def fake_to_chinese(cues, *args, **kwargs):
+        for cue in cues:
+            cue.chinese = {"hello": "你好"}.get(cue.english, cue.chinese)
+
+    def fake_to_english(lines, *args, **kwargs):
+        return [{"你好": "Hello", "谢谢": "Thank you"}[line] for line in lines]
+
+    monkeypatch.setattr("video_to_srt_cli.capabilities.translate_cues", fake_to_chinese)
+    monkeypatch.setattr("video_to_srt_cli.capabilities.translate_with_retry", fake_to_english)
+    args = SimpleNamespace(translator="codex", batch_size=20, api_url=None,
+                           api_model=None, codex_model=None)
+
+    chinese = _heard_lines()
+    run_translations("multi", ["zh"], chinese, args, None, None)
+    assert [cue.line("zh") for cue in chinese] == ["你好", "你好", "谢谢"]
+    assert chinese[0].line("en") == ""
+    assert chinese[1].line("en") == "hello"
+
+    english = _heard_lines()
+    run_translations("multi", ["en"], english, args, None, None)
+    assert [cue.line("en") for cue in english] == ["Hello", "hello", "Thank you"]
+    assert english[0].line("zh") == "你好"
+
+    both = _heard_lines()
+    run_translations("multi", ["zh", "en"], both, args, None, None)
+    assert format_srt(both, "both").splitlines()[2:4] == ["你好", "Hello"]
+
+
+def test_bilingual_subtitles_need_one_primary_and_one_secondary():
+    from video_to_srt_cli.capabilities import (
+        SUBTITLES, SubtitleFormat, SubtitleLine, register_subtitle, resolve_outputs,
+    )
+    assert resolve_outputs("en", None, None, False) == ["en"]
+    assert resolve_outputs("both", None, None, False) == ["both"]
+    assert resolve_outputs("both", "zh", "en", False) == ["both"]
+    try:
+        assert resolve_outputs("both", "en", "zh", False) == ["en+zh"]
+        with pytest.raises(ValueError, match="必须同时选择"):
+            resolve_outputs("both", "zh", None, False)
+        with pytest.raises(ValueError, match="不能一起选"):
+            resolve_outputs("zh", "en", "zh", False)
+        with pytest.raises(ValueError, match="只能显示"):
+            register_subtitle(SubtitleFormat(
+                "tri", "tri.srt", "three lines",
+                (SubtitleLine("zh", True, 55), SubtitleLine("en", False, 90),
+                 SubtitleLine("zh", True, 55)),
+            ))
+    finally:
+        SUBTITLES.pop("en+zh", None)
+
+
+def test_primary_without_secondary_is_an_argument_error(capsys, tmp_path):
+    import json
+    from video_to_srt_cli.cli import main
+    video = tmp_path / "clip.mp4"
+    video.touch()
+    with pytest.raises(SystemExit) as exc:
+        main([str(video), "--primary", "zh", "-e"])
+    assert exc.value.code == 2
+    assert "必须同时选择" in json.loads(capsys.readouterr().err)["error"]
+
+
+def test_mixed_hearing_never_picks_a_third_language():
+    from video_to_srt_cli.transcribe import _mixed_language
+
+    assert _mixed_language("fr", [("fr", 0.8), ("zh", 0.15), ("en", 0.05)]) == "zh"
+    assert _mixed_language("ko", [("ko", 0.7), ("en", 0.2), ("zh", 0.1)]) == "en"
+    assert _mixed_language("en", []) == "en"
+
+
+def test_mixed_window_hears_each_span(monkeypatch):
+    from types import SimpleNamespace
+    import numpy as np
+    from video_to_srt_cli.transcribe import _mixed_core_cues
+
+    monkeypatch.setattr("video_to_srt_cli.transcribe._speech_spans",
+                        lambda window, sample_rate: [
+                            {"start": 0, "end": 8000},
+                            {"start": 8000, "end": 16000},
+                        ])
+    seen = []
+
+    class Model:
+        def detect_language(self, piece):
+            seen.append(len(piece))
+            return ("zh" if len(seen) == 1 else "en", 0.9, {})
+
+        def transcribe(self, audio, **kwargs):
+            text = "你好" if kwargs["language"] == "zh" else "hello"
+            segment = SimpleNamespace(start=0.0, end=0.4, text=text, words=None)
+            return [segment], None
+
+    cues = _mixed_core_cues(Model(), np.zeros(16000, dtype=np.float32), 0, 1, 16000)
+    assert [cue.source_language for cue in cues] == ["zh", "en"]
+    assert cues[0].line("zh") == "你好"
+    assert cues[1].english == "hello"
+
+
+def test_unregistered_heard_language_still_translates_into_chinese(monkeypatch):
+    from types import SimpleNamespace
+    from video_to_srt_cli.capabilities import run_translations
+    from video_to_srt_cli.cues import Cue
+
+    cue = Cue(0, 1, "", source_language="fr")
+    cue.set_line("fr", "Bonjour")
+    seen = {}
+
+    def fake(lines, translator, directory, **kwargs):
+        seen.update(kwargs)
+        return ["你好"]
+
+    monkeypatch.setattr("video_to_srt_cli.capabilities.translate_with_retry", fake)
+    args = SimpleNamespace(translator="codex", batch_size=20, api_url=None,
+                           api_model=None, codex_model=None)
+    run_translations("multi", ["zh"], [cue], args, None, None)
+    assert cue.line("zh") == "你好"
+    assert seen["source_label"] == "法语"
+    assert seen["target_label"] == "简体中文"
+
+
+def test_a_new_output_language_still_needs_registration():
+    from types import SimpleNamespace
+    from video_to_srt_cli.capabilities import run_translations
+    from video_to_srt_cli.cues import Cue
+
+    args = SimpleNamespace(translator="codex", batch_size=20, api_url=None,
+                           api_model=None, codex_model=None)
+    with pytest.raises(ValueError, match="还没有从 en 译成 ja"):
+        run_translations("multi", ["ja"], [Cue(0, 1, "hello")], args, None, None)
