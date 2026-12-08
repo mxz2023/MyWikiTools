@@ -15,19 +15,20 @@ def subtitle_dir_name(video: Path) -> str:
     return video.stem or video.name
 
 
-def srt_filename(dir_name: str, model_name: str, language: str) -> str:
+def srt_filename(dir_name: str, model_name: str, language: str,
+                 source_language: str = "en") -> str:
     """Name the SRT after the work and model so a player menu can tell files apart."""
     suffix = subtitle_filenames().get(language)
     if suffix is None:
         raise ValueError(f"不支持的字幕语言模式：{language}")
-    return f"{dir_name}.{_path_component(model_name)}.{suffix}"
+    return f"{dir_name}.{_path_component(model_name)}.src-{_path_component(source_language)}.{suffix}"
 
 
 def library_srt_path(root: Path, video: Path, model_name: str, language: str,
-                     dir_name: str | None = None) -> Path:
-    """Keep every finished SRT in one folder. The file name is title.model.language.srt."""
+                     dir_name: str | None = None, *, source_language: str = "en") -> Path:
+    """Keep finished outputs in one folder, namespaced by recognition mode."""
     name = dir_name or subtitle_dir_name(video)
-    return root / SUBTITLE_DIR / srt_filename(name, model_name, language)
+    return root / SUBTITLE_DIR / srt_filename(name, model_name, language, source_language)
 
 
 def output_names_path(fingerprint: dict) -> Path:
@@ -102,49 +103,14 @@ def allocate_output_name(library: Path, video: Path, fingerprint: dict) -> str:
                           {"version": 1, "dirs": {source: candidate}})
         return candidate
 
-def _legacy_srt_paths(root: Path, path: Path, dir_name: str, model_name: str,
-                      language: str) -> list[Path]:
-    plain_name = subtitle_filenames()[language]
-    model = _path_component(model_name)
-    old = root / dir_name
-    return [
-        old / path.name,
-        old / model / path.name,
-        old / model / f"{dir_name}.{plain_name}",
-        old / model / plain_name,
-        old / f"{dir_name}.{plain_name}",
-        old / plain_name,
-        path.with_name(f"{dir_name}.{plain_name}"),
-        path.with_name(plain_name),
-    ]
-
-
 def existing_srt_outputs(root: Path, video: Path, model_name: str,
-                         dir_name: str) -> dict[str, Path]:
+                         dir_name: str, *, source_language: str = "en") -> dict[str, Path]:
+    # Old untagged files cannot prove which source mode produced them.
+    # Leave them untouched rather than promoting them to a verified cache hit.
     outputs = {}
     for language in subtitle_filenames():
-        path = library_srt_path(root, video, model_name, language, dir_name)
-        legacies = [item for item in _legacy_srt_paths(root, path, dir_name, model_name, language)
-                    if item != path]
+        path = library_srt_path(root, video, model_name, language, dir_name,
+                                source_language=source_language)
         if path.is_file():
-            for legacy in legacies:
-                if legacy.is_file():
-                    legacy.unlink()
             outputs[language] = path
-        else:
-            for legacy in legacies:
-                if legacy.is_file():
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    legacy.replace(path)
-                    outputs[language] = path
-                    break
-        emptied = []
-        for legacy in legacies:
-            parent = legacy.parent
-            if parent != path.parent and parent.is_dir() and not any(parent.iterdir()):
-                parent.rmdir()
-                emptied.append(parent.parent)
-        for parent in emptied:
-            if parent not in {root, path.parent} and parent.is_dir() and not any(parent.iterdir()):
-                parent.rmdir()
     return outputs

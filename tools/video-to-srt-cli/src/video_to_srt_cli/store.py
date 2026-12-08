@@ -8,8 +8,9 @@ from .config import _path_component, cache_root
 from .cues import Cue, cue_from_dict, cue_to_dict
 from .interrupt import raise_if_stopped
 
-def cache_item_dir(fingerprint: dict, model_name: str) -> Path:
-    return cache_root() / fingerprint["sha256"] / _path_component(model_name)
+def cache_item_dir(fingerprint: dict, model_name: str, source_language: str = "en") -> Path:
+    return (cache_root() / fingerprint["sha256"] / _path_component(model_name)
+            / f"src-{_path_component(source_language)}")
 
 def checkpoint_path(item: Path) -> Path:
     return item / "checkpoint.json"
@@ -23,8 +24,8 @@ def checkpoint_identity(fingerprint: dict, model_name: str, device: str,
                         source_language: str = "en") -> dict:
     """Identity for an in-progress checkpoint.
 
-    Completed outputs are skipped by hash and model only. Device stays here so
-    a mismatched in-progress checkpoint still fails instead of resuming.
+    Completed outputs are keyed by video content, model, and source mode.
+    Device stays here so an incompatible unfinished job cannot be resumed.
     English is omitted so older checkpoints still match.
     """
     identity = {

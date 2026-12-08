@@ -44,14 +44,14 @@ def test_library_output_paths_use_file_name_and_model(tmp_path):
     video.write_bytes(b"same-video")
     library = tmp_path / "library"
     assert library_srt_path(library, video, "medium", "zh") == (
-        library / "字幕" / "偷情1.medium.zh.srt")
-    assert library_srt_path(library, video, "medium", "en").name == "偷情1.medium.en.srt"
-    assert library_srt_path(library, video, "medium", "both").name == "偷情1.medium.bilingual.srt"
-    assert library_srt_path(library, video, "large", "both").name == "偷情1.large.bilingual.srt"
+        library / "字幕" / "偷情1.medium.src-en.zh.srt")
+    assert library_srt_path(library, video, "medium", "en").name == "偷情1.medium.src-en.en.srt"
+    assert library_srt_path(library, video, "medium", "both").name == "偷情1.medium.src-en.bilingual.srt"
+    assert library_srt_path(library, video, "large", "both").name == "偷情1.large.src-en.bilingual.srt"
     assert library_srt_path(library, video, "large", "en").parent == library / "字幕"
 
 
-def test_plain_srt_name_is_renamed_to_include_the_video(capsys, tmp_path, monkeypatch):
+def test_legacy_subtitle_without_source_mode_is_preserved(capsys, tmp_path, monkeypatch):
     import json
     from video_to_srt_cli.cli import main, output_names_path
 
@@ -67,15 +67,16 @@ def test_plain_srt_name_is_renamed_to_include_the_video(capsys, tmp_path, monkey
         "version": 1, "dirs": {str(video.resolve()): "偷情1"},
     }), encoding="utf-8")
 
-    def fail_if_called(*args, **kwargs):
-        raise AssertionError("不应重新转写")
-
-    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fail_if_called)
+    untagged = library / "字幕" / "偷情1.medium.bilingual.srt"
+    untagged.parent.mkdir()
+    untagged.write_text("untagged-subtitle", encoding="utf-8")
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe",
+                        lambda *args, **kwargs: [Cue(0, 1, "heard again", "你好")])
     assert main([str(video), "--language", "both"]) == 0
-    assert (library / "字幕" / "偷情1.medium.bilingual.srt").read_text(encoding="utf-8") == "old-subtitle"
-    assert not (folder / "bilingual.srt").exists()
-    assert not folder.exists()
-    assert "已转写，跳过" in capsys.readouterr().err
+    tagged = library / "字幕" / "偷情1.medium.src-en.bilingual.srt"
+    assert "heard again" in tagged.read_text(encoding="utf-8")
+    assert untagged.read_text(encoding="utf-8") == "untagged-subtitle"
+    assert (folder / "bilingual.srt").read_text(encoding="utf-8") == "old-subtitle"
 
 
 def test_duplicate_stem_appends_a_number(capsys, tmp_path, monkeypatch):
@@ -92,13 +93,13 @@ def test_duplicate_stem_appends_a_number(capsys, tmp_path, monkeypatch):
     monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe",
                         lambda *args, **kwargs: [Cue(0, 1, "hello", "你好")])
     assert main([str(tmp_path), "--language", "en", "--workers", "1"]) == 0
-    assert (library / "字幕" / "clip.medium.en.srt").is_file()
-    assert (library / "字幕" / "clip-2.medium.en.srt").is_file()
+    assert (library / "字幕" / "clip.medium.src-en.en.srt").is_file()
+    assert (library / "字幕" / "clip-2.medium.src-en.en.srt").is_file()
     capsys.readouterr()
     assert main([str(second), "--language", "en", "--json-output"]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["status"] == "skipped"
-    assert result["outputs"] == [str((library / "字幕" / "clip-2.medium.en.srt").resolve())]
+    assert result["outputs"] == [str((library / "字幕" / "clip-2.medium.src-en.en.srt").resolve())]
 
 
 def test_all_language_output_paths_are_distinct(tmp_path):
@@ -107,7 +108,7 @@ def test_all_language_output_paths_are_distinct(tmp_path):
     library = tmp_path / "library"
     names = [library_srt_path(library, video, "medium", lang).name
              for lang in ("zh", "en", "both")]
-    assert names == ["sample.medium.zh.srt", "sample.medium.en.srt", "sample.medium.bilingual.srt"]
+    assert names == ["sample.medium.src-en.zh.srt", "sample.medium.src-en.en.srt", "sample.medium.src-en.bilingual.srt"]
     assert len(set(names)) == 3
 
 
@@ -147,12 +148,12 @@ def test_describe_emits_machine_readable_contract(capsys):
     contract = json.loads(capsys.readouterr().out)
     assert contract["command"] == "video-to-srt"
     assert contract["aliases"] == ["vts"]
-    assert contract["language_modes"]["zh"]["filename"] == "<stem>.<whisper-model>.zh.srt"
-    assert contract["language_modes"]["both"]["filename"] == "<stem>.<whisper-model>.bilingual.srt"
+    assert contract["language_modes"]["zh"]["filename"] == "<stem>.<whisper-model>.src-<source-language>.zh.srt"
+    assert contract["language_modes"]["both"]["filename"] == "<stem>.<whisper-model>.src-<source-language>.bilingual.srt"
     assert ".mkv" in contract["input"]["extensions"]
     assert contract["library"]["root"] == "~/MyResource"
     assert contract["cache"]["root"] == "~/.cache/video-to-srt"
-    assert contract["checkpoint"]["identity"] == ["sha256", "size", "whisper_model", "device"]
+    assert contract["checkpoint"]["identity"] == ["sha256", "size", "whisper_model", "source_language", "device"]
     assert contract["arguments"]["json_errors"]["flag"] == "--json-errors"
     assert contract["arguments"]["language"]["short_flag"] == "-l"
 
@@ -560,7 +561,7 @@ def test_identical_bytes_are_transcribed_once(capsys, tmp_path, monkeypatch):
     assert "跳过识别" not in captured.err
     assert len(calls) == 1
     assert sorted(path.relative_to(library).as_posix() for path in library.rglob("*.srt")) == [
-        "字幕/one.medium.en.srt"]
+        "字幕/one.medium.src-en.en.srt"]
     assert not list(library.rglob("*.json"))
     assert not list(root.rglob("*.srt"))
 
@@ -588,8 +589,8 @@ def test_renamed_video_keeps_one_subtitle(capsys, tmp_path, monkeypatch):
     renamed = tmp_path / "new.mp4"
     video.rename(renamed)
     assert main([str(renamed), "--language", "en"]) == 0
-    assert (library / "字幕" / "old.medium.en.srt").is_file()
-    assert not (library / "字幕" / "new.medium.en.srt").exists()
+    assert (library / "字幕" / "old.medium.src-en.en.srt").is_file()
+    assert not (library / "字幕" / "new.medium.src-en.en.srt").exists()
     assert calls == [1]
     assert "已转写，跳过" in capsys.readouterr().err
 
@@ -1150,3 +1151,59 @@ def test_a_new_output_language_still_needs_registration():
                            api_model=None, codex_model=None)
     with pytest.raises(ValueError, match="还没有从 en 译成 ja"):
         run_translations("multi", ["ja"], [Cue(0, 1, "hello")], args, None, None)
+
+
+def test_switching_source_mode_retranscribes_without_overwriting(capsys, tmp_path, monkeypatch):
+    import json
+    from video_to_srt_cli.cli import main
+
+    use_library(monkeypatch, tmp_path)
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"identical-video-bytes")
+    calls = []
+
+    def fake_transcribe(*args, language, **kwargs):
+        calls.append(language)
+        return [Cue(0, 1, f"heard-{language}", "你好")]
+
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
+
+    def run(mode):
+        assert main([str(video), "--source-language", mode, "--language", "both", "--json-output"]) == 0
+        return json.loads(capsys.readouterr().out)
+
+    first = run("en")
+    second = run("multi")
+    assert [first["status"], second["status"]] == ["success", "success"]
+    en_path, multi_path = (Path(result["outputs"][0]) for result in (first, second))
+    assert en_path != multi_path
+    assert "heard-en" in en_path.read_text(encoding="utf-8")
+    assert "heard-multi" in multi_path.read_text(encoding="utf-8")
+    assert run("multi")["status"] == "skipped"
+    assert run("en")["status"] == "skipped"
+    assert calls == ["en", "multi"]
+
+
+def test_different_source_mode_does_not_consume_or_remove_checkpoint(tmp_path, monkeypatch):
+    from video_to_srt_cli.cli import cache_item_dir, checkpoint_path, load_checkpoint, main
+    from video_to_srt_cli.store import atomic_write_json
+
+    use_library(monkeypatch, tmp_path)
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"video-bytes")
+    fingerprint = video_fingerprint(video)
+    english_checkpoint = checkpoint_path(cache_item_dir(fingerprint, "medium", "en"))
+    saved = load_checkpoint(english_checkpoint, video, "medium", "cpu", fingerprint=fingerprint)
+    saved["next_chunk"] = 1
+    atomic_write_json(english_checkpoint, saved)
+    calls = []
+
+    def fake_transcribe(*args, language, checkpoint, **kwargs):
+        calls.append((language, checkpoint["next_chunk"]))
+        return [Cue(0, 1, "hello", "你好")]
+
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
+    assert main([str(video), "--source-language", "multi", "--language", "both", "--device", "cpu"]) == 0
+    assert english_checkpoint.is_file()
+    assert main([str(video), "--source-language", "en", "--language", "both", "--device", "cpu"]) == 0
+    assert calls == [("multi", 0), ("en", 1)]

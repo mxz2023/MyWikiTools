@@ -62,7 +62,7 @@ def main(argv: list[str] | None = None) -> int:
                 "  describe        Print JSON CLI contract / 输出 JSON 命令契约\n\n"
                 "The PATH argument also works without 'generate'. A file is transcribed as-is; "
                 "a directory is scanned recursively. / 路径可直接传入。文件直接转写；目录会递归扫描。\n"
-                "Default SRT files are written to ~/MyResource/字幕/<title>.<model>.<language>.srt. "
+                "Default SRT files are written to ~/MyResource/字幕/<title>.<model>.src-<source-language>.<language>.srt. "
                 "/ 默认字幕都写入 ~/MyResource/字幕/<首次文件名>.<模型>.语言.srt。同一内容始终用这一份。重名时末尾加 -2、-3。\n"
                 "Command aliases / 命令别名: video-to-srt | vts\n"
                 "Defaults / 默认: language=both, translator=codex, whisper-model=medium.\n"
@@ -130,19 +130,19 @@ def main(argv: list[str] | None = None) -> int:
             "library": {
                 "root": "~/MyResource",
                 "env": LIBRARY_ENV,
-                "layout": "字幕/<title>.<whisper-model>.{zh,en,bilingual}.srt",
+                "layout": "字幕/<title>.<whisper-model>.src-<source-language>.{zh,en,bilingual}.srt",
                 "duplicate_names": "If <title> is taken by different content, use <title>-2, <title>-3, and so on.",
                 "same_content": "The title is fixed the first time this content is seen. Renaming or copying the video reuses that folder and does not write another SRT.",
                 "contents": "finished SRT files only",
-                "skip": "Skip transcription and translation when this content already has every requested SRT for the whisper model.",
-                "missing_language": "Reuse cached English cues and translate; do not run whisper again.",
+                "skip": "Skip transcription and translation when this content already has every requested SRT for the whisper model and source language.",
+                "missing_language": "Reuse cached cues for the same source language and translate; do not run whisper again.",
                 "custom_output": "Single-file -o also writes that path. Directory mode rejects -o.",
-                "legacy_srt": "SRT files beside the video are not imported.",
+                "legacy_srt": "Untagged SRT files are preserved, not reused.",
             },
             "cache": {
                 "root": "~/.cache/video-to-srt",
                 "env": CACHE_ENV,
-                "layout": "<sha256>/output-names.json and <sha256>/<whisper-model>/{checkpoint.json,cues.json}",
+                "layout": "<sha256>/output-names.json and <sha256>/<whisper-model>/src-<source-language>/{checkpoint.json,cues.json}",
                 "contents": "in-progress checkpoint and saved cues; not finished SRT files",
             },
             "arguments": {
@@ -165,7 +165,7 @@ def main(argv: list[str] | None = None) -> int:
                 "workers": {"flag": "--workers", "short_flag": "-n", "type": "integer",
                             "default": "min(4, CPU count) for a directory; 1 for one file or identical copies"},
                 "output": {"flag": "--output", "short_flag": "-o", "type": "path",
-                           "default": "~/MyResource/字幕/<title>.<whisper-model>.<language>.srt",
+                           "default": "~/MyResource/字幕/<title>.<whisper-model>.src-<source-language>.<language>.srt",
                            "directory": "rejected"},
                 "force": {"flag": "--force", "short_flag": "-f", "type": "boolean", "default": False},
                 "restart_transcription": {"flag": "--restart-transcription", "short_flag": "-r", "type": "boolean", "default": False},
@@ -182,11 +182,11 @@ def main(argv: list[str] | None = None) -> int:
             "error_json_stderr": {"flag": "--json-errors", "shape": {"status": "error", "error": "message"}},
             "progress_stderr": "human-readable progress lines prefixed with the video file name; a finished file reports elapsed time; skips include the previously seen path and historical SRT paths",
             "checkpoint": {
-                "path_pattern": "~/.cache/video-to-srt/<sha256>/<whisper-model>/checkpoint.json",
-                "identity": ["sha256", "size", "whisper_model", "device"],
+                "path_pattern": "~/.cache/video-to-srt/<sha256>/<whisper-model>/src-<source-language>/checkpoint.json",
+                "identity": ["sha256", "size", "whisper_model", "source_language", "device"],
                 "saved_after": ["each transcription window", "each translation batch"],
-                "resume": "automatic when file hash, whisper model, and device match; the absolute path is not required",
-                "completed_outputs": "skipped when this file name already has the requested SRTs for the whisper model, even if device differs",
+                "resume": "automatic when file hash, whisper model, source language, and device match; the absolute path is not required",
+                "completed_outputs": "skipped when this file name already has the requested SRTs for the whisper model and source language, even if device differs",
                 "removed_after_success": True,
             },
             "exit_codes": {"0": "success or skipped", "1": "processing error",

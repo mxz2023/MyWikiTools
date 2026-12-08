@@ -103,7 +103,7 @@ def subtitle_contract() -> dict:
     modes = {
         code: {
             "meaning": fmt.meaning,
-            "filename": f"<stem>.<whisper-model>.{fmt.filename}",
+            "filename": f"<stem>.<whisper-model>.src-<source-language>.{fmt.filename}",
         }
         for code, fmt in SUBTITLES.items()
     }

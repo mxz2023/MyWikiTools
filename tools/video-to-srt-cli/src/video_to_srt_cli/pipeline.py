@@ -47,10 +47,11 @@ def process_one(video: Path, args, library: Path, languages: list[str]) -> dict:
     fingerprint = video_fingerprint(video)
     model_name = args.whisper_model
     dir_name = allocate_output_name(library, video, fingerprint)
-    item = cache_item_dir(fingerprint, model_name)
     speech = speech_language(getattr(args, "source_language", "en"))
+    item = cache_item_dir(fingerprint, model_name, speech.code)
     translation_identity = translation_identity_for(args)
-    known_outputs = existing_srt_outputs(library, video, model_name, dir_name)
+    known_outputs = existing_srt_outputs(library, video, model_name, dir_name,
+                                         source_language=speech.code)
     sources = remembered_sources(item, fingerprint, model_name)
     resolved_source = str(video.resolve())
     previous_sources = [source for source in sources if source != resolved_source]
@@ -115,7 +116,8 @@ def process_one(video: Path, args, library: Path, languages: list[str]) -> dict:
     write_languages = list(languages) if args.force else missing
     written: dict[str, Path] = {}
     for language in write_languages:
-        destination = library_srt_path(library, video, model_name, language, dir_name)
+        destination = library_srt_path(library, video, model_name, language, dir_name,
+                                       source_language=speech.code)
         write_srt_file(destination, cues, language)
         written[language] = destination
     if args.output is not None:
