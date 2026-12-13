@@ -86,14 +86,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="Translation backend (default: codex) / 翻译工具（默认：codex）")
     parser.add_argument("-m", "--codex-model",
                         help="Codex translation model (default: Codex config) / Codex 翻译模型（默认：Codex 配置）")
-    parser.add_argument("--source-language", choices=speech_codes(), default="en",
+    parser.add_argument("-L", "--source-language", choices=speech_codes(), default="en",
                         help="Spoken language. multi hears only Chinese and English; any other language must be named alone, such as ja or fr (default: en) / 片源对白。multi 只在中文和英文里判断；其他语言必须单独指定，如 ja、fr（默认：en）")
     parser.add_argument("-l", "--language", choices=subtitle_codes(), default="both",
                         help="zh Simplified Chinese, zht Traditional Chinese, en English, both primary Simplified Chinese and secondary English (default) / zh 简体、zht 繁体、en 英文；both 为主简体、辅英文（默认）")
-    parser.add_argument("--primary", choices=monolingual_codes(),
-                        help="Primary line of a bilingual subtitle; requires --secondary / 双语主字幕，必须同时指定辅字幕")
-    parser.add_argument("--secondary", choices=monolingual_codes(),
-                        help="Secondary line of a bilingual subtitle; requires --primary / 双语辅字幕，必须同时指定主字幕")
+    parser.add_argument("-lp", "--primary", choices=monolingual_codes(),
+                        help="Primary line of a bilingual subtitle; requires -ls / 双语主字幕，必须同时指定辅字幕")
+    parser.add_argument("-ls", "--secondary", choices=monolingual_codes(),
+                        help="Secondary line of a bilingual subtitle; requires -lp / 双语辅字幕，必须同时指定主字幕")
     parser.add_argument("-a", "--all-languages", action="store_true",
                         help="Generate Chinese, English and bilingual SRT files / 一次生成中文、英文和双语 SRT")
     parser.add_argument("-u", "--api-url", default=os.getenv("SUBTITLE_API_URL", "https://api.openai.com/v1/chat/completions"),
@@ -151,9 +151,9 @@ def main(argv: list[str] | None = None) -> int:
                 "help": {"flag": "--help", "short_flag": "-h"},
                 "describe": {"flag": "--describe", "short_flag": "-s", "type": "boolean", "default": False},
                 "language": {"flag": "--language", "short_flag": "-l", "choices": subtitle_codes(), "default": "both"},
-                "primary": {"flag": "--primary", "choices": monolingual_codes(), "default": None},
-                "secondary": {"flag": "--secondary", "choices": monolingual_codes(), "default": None},
-                "source_language": {"flag": "--source-language", "choices": speech_codes(), "default": "en"},
+                "primary": {"flag": "--primary", "short_flag": "-lp", "choices": monolingual_codes(), "default": None},
+                "secondary": {"flag": "--secondary", "short_flag": "-ls", "choices": monolingual_codes(), "default": None},
+                "source_language": {"flag": "--source-language", "short_flag": "-L", "choices": speech_codes(), "default": "en"},
                 "all_languages": {"flag": "--all-languages", "short_flag": "-a", "type": "boolean", "default": False},
                 "whisper_model": {"flag": "--whisper-model", "short_flag": "-w", "default": "medium"},
                 "device": {"flag": "--device", "short_flag": "-d", "choices": ["cpu", "cuda", "auto"], "default": "auto"},

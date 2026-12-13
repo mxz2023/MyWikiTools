@@ -57,7 +57,7 @@ def translate_with_agent(lines: list[str], agent: str, directory: Path,
             check=False, timeout=600))
         return parse_translation(result_file.read_text(encoding="utf-8"), len(lines))
     if agent == "cursor":
-        command = ["agent", "-p", "--mode=ask", "--output-format", "json",
+        command = ["agent", "-p", "--trust", "--mode=ask", "--output-format", "json",
                    "--workspace", str(directory), prompt]
         result = finish_subprocess(subprocess.run(
             command, text=True, capture_output=True, check=False, timeout=600))

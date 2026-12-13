@@ -156,6 +156,9 @@ def test_describe_emits_machine_readable_contract(capsys):
     assert contract["checkpoint"]["identity"] == ["sha256", "size", "whisper_model", "source_language", "device"]
     assert contract["arguments"]["json_errors"]["flag"] == "--json-errors"
     assert contract["arguments"]["language"]["short_flag"] == "-l"
+    assert contract["arguments"]["source_language"]["short_flag"] == "-L"
+    assert contract["arguments"]["primary"]["short_flag"] == "-lp"
+    assert contract["arguments"]["secondary"]["short_flag"] == "-ls"
 
 
 def test_json_errors_reports_validation_error(capsys, tmp_path):
@@ -354,6 +357,7 @@ def test_cursor_translation_reads_final_result(tmp_path, monkeypatch):
         stdout = '{"type":"result","result":"{\\"translations\\":[\\"你好\\"]}"}'
 
     def fake_run(command, **kwargs):
+        assert "--trust" in command
         assert "--mode=ask" in command
         return Result()
 
@@ -1071,6 +1075,16 @@ def test_bilingual_subtitles_need_one_primary_and_one_secondary():
             ))
     finally:
         SUBTITLES.pop("en+zh", None)
+
+
+def test_short_flags_select_source_and_bilingual_lines(capsys, tmp_path):
+    import json
+    from video_to_srt_cli.cli import main
+
+    with pytest.raises(SystemExit) as exc:
+        main([str(tmp_path / "clip.mp4"), "-L", "zh", "-lp", "zht", "-ls", "en", "-e"])
+    assert exc.value.code == 2
+    assert "路径不存在" in json.loads(capsys.readouterr().err)["error"]
 
 
 def test_primary_without_secondary_is_an_argument_error(capsys, tmp_path):
