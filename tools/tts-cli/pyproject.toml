@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tts-cli"
+version = "0.1.0"
+description = "Read text aloud with the macOS say command"
+requires-python = ">=3.10"
+dependencies = ["typer>=0.12.0"]
+
+[project.scripts]
+tts = "tts_cli.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
