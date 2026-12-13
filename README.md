@@ -13,6 +13,7 @@ Monorepo of small **CLI tools** (each installable with **pipx**). Agent **Skills
 | Garmin Personal API | `gmp`, `garmin-personal` | [`tools/garmin-personal-cli/`](tools/garmin-personal-cli/) | [README](tools/garmin-personal-cli/README.md) |
 | Apple Health / Watch | `ahp`, `apple-health` | [`tools/apple-health-cli/`](tools/apple-health-cli/) | [README](tools/apple-health-cli/README.md) |
 | Xiaomi Mi Fitness | `mfp`, `mi-fitness` | [`tools/mi-fitness-cli/`](tools/mi-fitness-cli/) | [README](tools/mi-fitness-cli/README.md) |
+| Xunji | `xj`, `xunji` | [`tools/xunji-cli/`](tools/xunji-cli/) | [README](tools/xunji-cli/README.md) |
 | Vehicle Restriction | `vehicle-restriction` | [`tools/vehicle-restriction-cli/`](tools/vehicle-restriction-cli/) | [README](tools/vehicle-restriction-cli/README.md) |
 | iOS app sync (iCTRL) | `ias`, `ictrl-app-sync` | [`tools/ictrl-app-sync/`](tools/ictrl-app-sync/) | [README](tools/ictrl-app-sync/README.zh.md) |
 | Agent Feishu outbound (FNP) | `fnotify`, `feishu-notify` | [`tools/feishu-notify-cli/`](tools/feishu-notify-cli/) | [README](tools/feishu-notify-cli/README.md) |
