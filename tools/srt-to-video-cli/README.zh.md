@@ -35,7 +35,7 @@ stv video.mp4 video.srt -o video.soft.mp4 --mode soft
 
 软字幕语言默认 `chi`，可用 `--subtitle-language eng` 修改。mp4 的文本字幕不会保留 SRT 里的复杂样式。
 
-省略 `-o` 和位置参数 `OUTPUT` 时，文件写在视频旁边，名为 `<原名>.subtitled<扩展名>`。输出已存在时不覆盖，除非加上 `--force`。
+省略 `-o` 和位置参数 `OUTPUT` 时，文件写到 `~/MyResource/视频/<原名>.subtitled<扩展名>`（和 `vts` 一样，可用环境变量 `VIDEO_TO_SRT_LIBRARY` 改资料库根目录）。目录不存在时会创建。输出已存在时不覆盖，除非加上 `--force`。
 
 ```bash
 vts --language zh video.mp4

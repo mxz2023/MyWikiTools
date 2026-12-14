@@ -277,7 +277,9 @@ def _choose_output(video: Path, positional: Path | None, option: Path | None) ->
         return option.expanduser().resolve()
     if positional is not None:
         return positional.expanduser().resolve()
-    return default_output_path(video).resolve()
+    destination = default_output_path(video).resolve()
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    return destination
 
 
 def _existing_file(path: Path, label: str) -> Path:

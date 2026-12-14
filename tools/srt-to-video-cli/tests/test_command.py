@@ -9,11 +9,18 @@ from srt_to_video.command import (
     DEFAULT_BURN_MARGIN_V,
     MergePlan,
     build_ffmpeg_command,
+    default_output_path,
     escape_filter_path_text,
     has_subtitles_filter,
     resolve_ffmpeg,
 )
 from srt_to_video.errors import ToolError
+
+
+def test_default_output_goes_to_library_video_dir():
+    library = Path("/Users/gemini/MyResource")
+    video = Path("/Users/gemini/MyMedias/视频/demo.mp4")
+    assert default_output_path(video, library) == library / "视频" / "demo.subtitled.mp4"
 
 
 def test_windows_drive_space_and_backslash_are_escaped():
