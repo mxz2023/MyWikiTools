@@ -11,6 +11,7 @@ filename.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -105,9 +106,22 @@ def default_font() -> str | None:
     return None
 
 
-def default_output_path(video: Path) -> Path:
+VIDEO_DIR = "视频"
+LIBRARY_ENV = "VIDEO_TO_SRT_LIBRARY"
+
+
+def library_root() -> Path:
+    """Same finished-file root as vts: VIDEO_TO_SRT_LIBRARY, else ~/MyResource."""
+    override = os.getenv(LIBRARY_ENV)
+    if override:
+        return Path(override).expanduser()
+    return Path.home() / "MyResource"
+
+
+def default_output_path(video: Path, library: Path | None = None) -> Path:
     suffix = video.suffix if video.suffix else ".mp4"
-    return video.with_name(f"{video.stem}.subtitled{suffix}")
+    root = library if library is not None else library_root()
+    return (root / VIDEO_DIR / f"{video.stem}.subtitled{suffix}").expanduser()
 
 
 def burn_ffmpeg_candidates() -> list[Path]:

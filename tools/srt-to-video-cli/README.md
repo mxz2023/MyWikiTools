@@ -35,7 +35,7 @@ Reinstall an older copy with `pipx install --force ./tools/srt-to-video-cli`.
 
 The soft track language defaults to `chi`. Override it with `--subtitle-language eng`. mp4 timed text does not keep advanced SRT styling.
 
-If `-o` and the optional `OUTPUT` argument are both omitted, the file is written next to the video as `<stem>.subtitled<suffix>`. An existing file is left in place unless `--force`.
+If `-o` and the optional `OUTPUT` argument are both omitted, the file is written to `~/MyResource/视频/<stem>.subtitled<suffix>` (or `$VIDEO_TO_SRT_LIBRARY/视频`, the same library root as `vts`). The folder is created when missing. An existing file is left in place unless `--force`.
 
 ```bash
 vts --language zh video.mp4

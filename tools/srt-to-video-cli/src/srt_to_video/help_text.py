@@ -35,8 +35,8 @@ ROOT_HELP = "\n".join(
         ),
         "  "
         + T(
-            "Output defaults to <stem>.subtitled<suffix> next to the video. Existing files are kept unless --force.",
-            "默认输出在视频旁边：<原名>.subtitled<扩展名>。已有文件不覆盖，除非 --force。",
+            "Output defaults to ~/MyResource/视频/<stem>.subtitled<suffix> (or $VIDEO_TO_SRT_LIBRARY/视频). Existing files are kept unless --force.",
+            "默认输出到 ~/MyResource/视频/<原名>.subtitled<扩展名>（若设置了 VIDEO_TO_SRT_LIBRARY，则写到该目录下的视频）。已有文件不覆盖，除非 --force。",
         ),
         "  --lang both|en|zh，" + T("env", "环境变量") + " STV_CLI_LANG",
         "",
@@ -63,8 +63,8 @@ EPILOG = T(
 ARG_VIDEO = T("Input video. ffmpeg decides whether it can be read.", "输入视频。能否读取由 ffmpeg 判断。")
 ARG_SRT = T("SubRip subtitle file.", "SubRip 字幕文件。")
 ARG_OUTPUT = T(
-    "Output video. Omit to write <stem>.subtitled<suffix> beside the source. Do not also pass a different -o.",
-    "输出视频。省略时写到原视频旁边的 <原名>.subtitled<扩展名>。不要再传一个不同的 -o。",
+    "Output video. Omit to write ~/MyResource/视频/<stem>.subtitled<suffix>. Do not also pass a different -o.",
+    "输出视频。省略时写到 ~/MyResource/视频/<原名>.subtitled<扩展名>。不要再传一个不同的 -o。",
 )
 OPT_OUTPUT = T(
     "Output video. Same role as the optional OUTPUT argument.",
