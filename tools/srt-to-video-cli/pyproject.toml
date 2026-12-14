@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "srt-to-video-cli"
+version = "0.1.0"
+description = "Burn an SRT subtitle file into a video, or embed it as a soft subtitle track"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "MyWikiTools" }]
+dependencies = ["typer>=0.12.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.urls]
+Repository = "https://github.com/mxz2023/MyWikiTools"
+
+[project.scripts]
+srt-to-video = "srt_to_video.cli:app"
+stv = "srt_to_video.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/srt_to_video"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src",
+  "/README.md",
+  "/README.zh.md",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

@@ -18,6 +18,7 @@ Monorepo of small **CLI tools** (each installable with **pipx**). Agent **Skills
 | iOS app sync (iCTRL) | `ias`, `ictrl-app-sync` | [`tools/ictrl-app-sync/`](tools/ictrl-app-sync/) | [README](tools/ictrl-app-sync/README.zh.md) |
 | Agent Feishu outbound (FNP) | `fnotify`, `feishu-notify` | [`tools/feishu-notify-cli/`](tools/feishu-notify-cli/) | [README](tools/feishu-notify-cli/README.md) |
 | English video to Chinese subtitles | `video-to-srt` | [`tools/video-to-srt-cli/`](tools/video-to-srt-cli/) | [README](tools/video-to-srt-cli/README.md) |
+| SRT merged into a video | `stv`, `srt-to-video` | [`tools/srt-to-video-cli/`](tools/srt-to-video-cli/) | [README](tools/srt-to-video-cli/README.md) |
 
 **Install Garmin CLI** (from a clone):
 
