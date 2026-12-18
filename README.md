@@ -21,6 +21,7 @@ Monorepo of small **CLI tools** (each installable with **pipx**). Agent **Skills
 | SRT merged into a video | `stv`, `srt-to-video` | [`tools/srt-to-video-cli/`](tools/srt-to-video-cli/) | [README](tools/srt-to-video-cli/README.md) |
 | SRT spoken as audio | `sta`, `srt-to-audio` | [`tools/srt-to-audio-cli/`](tools/srt-to-audio-cli/) | [README](tools/srt-to-audio-cli/README.md) |
 | Cut a span from audio | `acut`, `audio-cut` | [`tools/audio-cut-cli/`](tools/audio-cut-cli/) | [README](tools/audio-cut-cli/README.md) |
+| Audio extracted from a video | `vea`, `video-extract-audio` | [`tools/video-extract-audio-cli/`](tools/video-extract-audio-cli/) | [README](tools/video-extract-audio-cli/README.md) |
 
 **Install Garmin CLI** (from a clone):
 
