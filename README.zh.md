@@ -20,6 +20,7 @@
 | 英语视频中文字幕 | `video-to-srt` | [`tools/video-to-srt-cli/`](tools/video-to-srt-cli/) | [README](tools/video-to-srt-cli/README.zh.md) |
 | 字幕合并进视频 | `stv`、`srt-to-video` | [`tools/srt-to-video-cli/`](tools/srt-to-video-cli/) | [README](tools/srt-to-video-cli/README.zh.md) |
 | 字幕读成音频 | `sta`、`srt-to-audio` | [`tools/srt-to-audio-cli/`](tools/srt-to-audio-cli/) | [README](tools/srt-to-audio-cli/README.zh.md) |
+| 截取音频 | `acut`、`audio-cut` | [`tools/audio-cut-cli/`](tools/audio-cut-cli/) | [README](tools/audio-cut-cli/README.zh.md) |
 
 **安装 Garmin CLI**（已克隆仓库）：
 
