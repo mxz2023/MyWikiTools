@@ -9,6 +9,7 @@ import tempfile
 from pathlib import Path
 
 from srt_to_audio.cues import Cue, parse_srt
+from srt_to_audio.edge_audio import edge_voice, require_edge_host, speak_edge
 from srt_to_audio.errors import ToolError
 from srt_to_audio.say_audio import (
     AFCONVERT_MISSING,
@@ -21,6 +22,7 @@ from srt_to_audio.say_audio import (
     require_macos_say,
 )
 from srt_to_audio.stitch import load_wav, stitch_clips
+from srt_to_audio.tone import DELIVERY, infer_tone
 
 
 def render_srt(
@@ -31,15 +33,21 @@ def render_srt(
     dry_run: bool,
     voice: str | None,
     rate: int | None,
+    engine: str = "edge",
     show_progress: bool = True,
     which=None,
     runner=None,
     platform: str | None = None,
+    speaker=None,
 ) -> dict:
     finder = which or shutil.which
     run = runner or subprocess.run
-    if rate is not None and not 1 <= rate <= 600:
-        raise ToolError(2, "语速 --rate 须在 1 到 600 之间")
+    chosen_engine = _engine(engine)
+    if chosen_engine == "say":
+        if rate is not None and not 1 <= rate <= 600:
+            raise ToolError(2, "语速 --rate 须在 1 到 600 之间")
+    elif rate is not None:
+        raise ToolError(2, "语速 --rate 只对 --engine say 有效")
     source = _existing_srt(srt)
     if output is not None:
         destination = output.expanduser().resolve()
@@ -48,17 +56,16 @@ def render_srt(
         destination.parent.mkdir(parents=True, exist_ok=True)
     _check_destination(source, destination, force)
     kind = audio_kind(destination)
-    require_macos_say(which=finder, platform=platform)
+    if chosen_engine == "say":
+        require_macos_say(which=finder, platform=platform)
+        chosen = voice.strip() if voice else None
+        if not chosen:
+            chosen = _default_voice(run)
+    else:
+        require_edge_host(finder, platform)
+        chosen = edge_voice(voice)
     cues = _load_cues(source)
-    chosen = voice.strip() if voice else None
-    if not chosen:
-        chosen = _default_voice(run)
-    say_example = build_say_command(
-        voice=chosen,
-        rate=rate,
-        output_wav=Path("cue.wav"),
-        text_file=Path("cue.txt"),
-    )
+    tones = [infer_tone(cue.text) for cue in cues]
     payload = {
         "status": "dry-run" if dry_run else "success",
         "input": str(source),
@@ -66,11 +73,22 @@ def render_srt(
         "cues": len(cues),
         "characters": sum(len(cue.text) for cue in cues),
         "voice": chosen,
-        "rate": rate,
+        "rate": rate if chosen_engine == "say" else None,
         "format": kind,
         "timing": "srt-start",
-        "say": say_example,
+        "engine": chosen_engine,
     }
+    if chosen_engine == "say":
+        payload["say"] = build_say_command(
+            voice=chosen,
+            rate=rate,
+            output_wav=Path("cue.wav"),
+            text_file=Path("cue.txt"),
+        )
+    else:
+        sample = DELIVERY[tones[0]]
+        payload["tones"] = _tone_counts(tones)
+        payload["delivery"] = {"tone": tones[0].value, "rate": sample.rate, "pitch": sample.pitch}
     if dry_run:
         return payload
 
@@ -80,18 +98,32 @@ def render_srt(
         for index, cue in enumerate(cues, start=1):
             if show_progress:
                 preview = cue.text if len(cue.text) <= 24 else cue.text[:24] + "…"
-                print(f"正在朗读 {index}/{len(cues)}：{preview}", file=sys.stderr)
+                verb = "正在说" if chosen_engine == "edge" else "正在朗读"
+                print(f"{verb} {index}/{len(cues)}：{preview}", file=sys.stderr)
             text_path = folder_path / f"{index}.txt"
             wav_path = folder_path / f"{index}.wav"
-            _synthesize_cue(
-                index=index,
-                text=cue.text,
-                text_path=text_path,
-                wav_path=wav_path,
-                voice=chosen,
-                rate=rate,
-                runner=run,
-            )
+            if chosen_engine == "say":
+                _synthesize_cue(
+                    index=index,
+                    text=cue.text,
+                    text_path=text_path,
+                    wav_path=wav_path,
+                    voice=chosen,
+                    rate=rate,
+                    runner=run,
+                )
+            elif speaker is not None:
+                speaker(index=index, text=cue.text, wav_path=wav_path, voice=chosen, tone=tones[index - 1])
+            else:
+                speak_edge(
+                    index=index,
+                    text=cue.text,
+                    wav_path=wav_path,
+                    voice=chosen,
+                    tone=tones[index - 1],
+                    which=finder,
+                    runner=run,
+                )
             try:
                 clips.append(load_wav(wav_path))
             except ToolError as err:
@@ -108,6 +140,20 @@ def render_srt(
     payload["shifted_cues"] = result.shifted_cues
     payload["sample_rate"] = result.sample_rate
     return payload
+
+
+def _engine(value: str) -> str:
+    name = value.strip().lower()
+    if name not in {"edge", "say"}:
+        raise ToolError(2, "引擎只支持 edge 或 say")
+    return name
+
+
+def _tone_counts(tones) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for tone in tones:
+        counts[tone.value] = counts.get(tone.value, 0) + 1
+    return counts
 
 
 def _existing_srt(path: Path) -> Path:

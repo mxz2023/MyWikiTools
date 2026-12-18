@@ -49,12 +49,14 @@ def test_dry_run_json_and_missing_file(tmp_path: Path):
     out = tmp_path / "字幕.wav"
     result = runner.invoke(
         typer_app,
-        [str(srt), "-o", str(out), "--dry-run", "--json-output", "--voice", "Tingting"],
+        [str(srt), "-o", str(out), "--dry-run", "--json-output"],
     )
     assert result.exit_code == 0, result.stderr
     payload = json.loads(result.stdout)
     assert payload["status"] == "dry-run"
     assert payload["format"] == "wav"
+    assert payload["engine"] == "edge"
+    assert payload["voice"] == "zh-CN-XiaoxiaoNeural"
     assert payload["cues"] == 1
     assert not out.exists()
 

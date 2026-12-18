@@ -12,7 +12,7 @@ description: >-
 
 `video-to-srt`（`vts`）生成字幕。`srt-to-video`（`stv`）把字幕放回视频。要听字幕、或把字幕做成一条音频时，用 `sta` 或 `srt-to-audio`。
 
-朗读用 macOS 自带的 `say`，和 `tts` 是同一个引擎。不联网，也不需要 API key。
+默认用神经网络声音晓晓（`zh-CN-XiaoxiaoNeural`），按句末标点调整音高和语速。要联网，不需要 API key。`--engine say` 才用 macOS 的 `say`。
 
 ## 安装
 
@@ -22,7 +22,7 @@ description: >-
 pipx install ./tools/srt-to-audio-cli
 ```
 
-需要 macOS 上的 `say`。默认输出 `.aiff`，也会用到系统的 `afconvert`。只要 `.wav` 时不需要 `afconvert`。
+需要 macOS 上的 `afconvert`。默认声音还要能联网。`--engine say` 才需要系统的 `say`。
 
 ## 硬性规则
 
@@ -31,14 +31,15 @@ pipx install ./tools/srt-to-audio-cli
 3. 不覆盖用户已有的音频，除非用户明确要求覆盖；覆盖时加 `--force`。
 4. 输出路径不要写成原来的 SRT 路径。
 5. 给助手看结果时加 `--json-output --json-errors`。成功时标准输出只有一个 JSON。
-6. 找不到 `say` 时，把命令打印的中文说明告诉用户。不要改用云端语音服务。
+6. 默认不要改成别的云端语音，也不要自己循环调用 `edge-tts`。失败时把命令打印的中文说明告诉用户。用户明确要求机械朗读时才加 `--engine say`。
 
 ## 意图到命令
 
 | 用户要 | 命令 |
 |--------|------|
 | 读成默认 aiff | `sta 字幕/讲座.srt`（写到 `~/MyResource/音频/<原名>.aiff`） |
-| 指定 m4a 和声音 | `sta 字幕/讲座.srt -o 字幕/讲座.m4a --voice Tingting` |
+| 指定 m4a，仍用晓晓 | `sta 字幕/讲座.srt -o 字幕/讲座.m4a` |
+| 改回系统朗读 | `sta 字幕/讲座.srt --engine say --voice Tingting` |
 | 先看计划，不朗读 | `sta 字幕/讲座.srt --dry-run` |
 | 给助手的 JSON | `sta 字幕/讲座.srt -o 字幕/讲座.wav --json-output --json-errors` |
 

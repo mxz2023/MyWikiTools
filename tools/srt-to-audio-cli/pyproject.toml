@@ -5,12 +5,12 @@ build-backend = "hatchling.build"
 [project]
 name = "srt-to-audio-cli"
 version = "0.1.0"
-description = "Speak an SRT subtitle file into one audio file with macOS say"
+description = "Speak an SRT subtitle file into one audio file"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "Apache-2.0" }
 authors = [{ name = "MyWikiTools" }]
-dependencies = ["typer>=0.12.0"]
+dependencies = ["typer>=0.12.0", "edge-tts>=7.4.2"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0.0"]

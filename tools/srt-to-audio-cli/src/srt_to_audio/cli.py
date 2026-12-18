@@ -49,6 +49,7 @@ def speak(
     dry_run: bool = typer.Option(False, "--dry-run", help=ht.OPT_DRY_RUN),
     voice: Optional[str] = typer.Option(None, "--voice", "-v", help=ht.OPT_VOICE),
     rate: Optional[int] = typer.Option(None, "--rate", "-r", help=ht.OPT_RATE),
+    engine: str = typer.Option("edge", "--engine", help=ht.OPT_ENGINE),
     json_output: bool = typer.Option(False, "--json-output", "-j", help=ht.OPT_JSON_OUTPUT),
     json_errors: bool = typer.Option(False, "--json-errors", "-e", help=ht.OPT_JSON_ERRORS),
     lang: str = typer.Option("both", "--lang", help=ht.OPT_LANG),
@@ -62,6 +63,7 @@ def speak(
             dry_run=dry_run,
             voice=voice,
             rate=rate,
+            engine=engine,
             show_progress=not json_output,
         )
     except ToolError as err:
@@ -77,9 +79,16 @@ def _emit(payload: dict, json_output: bool) -> None:
         voice = payload["voice"] or "系统默认"
         print(f"输出：{payload['output']}")
         print(f"条数：{payload['cues']}")
+        print(f"引擎：{payload['engine']}")
         print(f"声音：{voice}")
-        print("对齐：按字幕开始时间插入静音；一句读超出会顺延后面的字幕")
-        print(shlex.join(payload["say"]))
+        print("对齐：按字幕开始时间插入静音；一句说超出会顺延后面的字幕")
+        if payload.get("say"):
+            print(shlex.join(payload["say"]))
+        else:
+            delivery = payload.get("delivery") or {}
+            print(
+                f"语气：{delivery.get('tone')}，语速 {delivery.get('rate')}，音高 {delivery.get('pitch')}"
+            )
         return
     print(payload["output"])
     shifted = payload.get("shifted_cues") or 0
