@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Check video-to-srt output-name allocation with TLC and the real Python function.
+set -euo pipefail
+
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+find_repo_root() {
+  local dir="$1"
+  while [[ "${dir}" != "/" ]]; do
+    if [[ -d "${dir}/tools" && -d "${dir}/skills" ]]; then
+      printf '%s\n' "${dir}"
+      return 0
+    fi
+    dir="$(dirname "${dir}")"
+  done
+  echo "cannot find repo root from ${SKILL_DIR}" >&2
+  return 1
+}
+REPO_ROOT="$(find_repo_root "${SKILL_DIR}")"
+CACHE_DIR="${VTS_TLC_CACHE:-/tmp/vts-tlc}"
+JAR="${CACHE_DIR}/tla2tools.jar"
+TLC_URL="https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar"
+WORK="${CACHE_DIR}/work-$$"
+
+mkdir -p "${CACHE_DIR}" "${WORK}"
+if [[ ! -f "${JAR}" ]]; then
+  curl -fsSL -o "${JAR}" "${TLC_URL}"
+fi
+
+echo "TLC jar: ${JAR}"
+java -cp "${JAR}" tlc2.TLC -help 2>/dev/null | head -3 || true
+
+run_tlc() {
+  local cfg="$1"
+  local label="$2"
+  echo "== TLC ${label} =="
+  set +e
+  local tlc_dir="${WORK}/tlc-${label}"
+  mkdir -p "${tlc_dir}"
+  cp "${SKILL_DIR}/VtsOutputNames.tla" "${SKILL_DIR}/${cfg}" "${tlc_dir}/"
+  (
+    cd "${tlc_dir}"
+    java -XX:+UseParallelGC -cp "${JAR}" tlc2.TLC \
+      -config "${cfg}" \
+      -workers 1 \
+      -metadir "${tlc_dir}/states" \
+      -cleanup \
+      VtsOutputNames.tla
+  ) | tee "${WORK}/${label}.tlc.txt"
+  local code=${PIPESTATUS[0]}
+  set -e
+  echo "tlc_exit=${code}"
+  return 0
+}
+
+run_tlc VtsOutputNames.cfg current
+run_tlc VtsOutputNamesMutant.cfg mutant-ignore-owned
+
+echo "== real allocate_output_name =="
+PYTHONPATH="${REPO_ROOT}/tools/video-to-srt-cli/src" python3 - <<'PY'
+import os
+import tempfile
+from pathlib import Path
+
+root = Path(tempfile.mkdtemp(prefix="vts-formal-"))
+os.environ["VIDEO_TO_SRT_LIBRARY"] = str(root / "lib")
+os.environ["VIDEO_TO_SRT_CACHE"] = str(root / "cache")
+
+from video_to_srt_cli.library import allocate_output_name
+
+lib = root / "lib"
+a_dir = root / "a"
+b_dir = root / "b"
+a_dir.mkdir()
+b_dir.mkdir()
+video_a = a_dir / "clip.mp4"
+video_b = b_dir / "clip.mp4"
+video_a2 = a_dir / "clip-copy.mp4"
+video_a.write_bytes(b"aaa")
+video_b.write_bytes(b"bbb")
+video_a2.write_bytes(b"aaa")
+
+fa = {"sha256": "aaa", "size": 3}
+fb = {"sha256": "bbb", "size": 3}
+
+name_a = allocate_output_name(lib, video_a, fa)
+name_b = allocate_output_name(lib, video_b, fb)
+srt_dir = lib / "字幕"
+srt_dir.mkdir(parents=True, exist_ok=True)
+(srt_dir / f"{name_a}.medium.src-en.zh.srt").write_text("1\n", encoding="utf-8")
+name_a2 = allocate_output_name(lib, video_a2, fa)
+
+print(f"first clip.mp4 -> {name_a}")
+print(f"other clip.mp4 before any srt -> {name_b}")
+print(f"same content second path after srt -> {name_a2}")
+
+findings = 0
+if name_a == name_b:
+    print("FINDING: two different videos both named clip.mp4 received the same title before either SRT existed.")
+    findings += 1
+else:
+    print("OK: different contents received different titles.")
+
+if name_a != name_a2:
+    print("FINDING: the same content received two titles.")
+    findings += 1
+else:
+    print("OK: the same content reused the first title.")
+
+raise SystemExit(1 if findings else 0)
+PY

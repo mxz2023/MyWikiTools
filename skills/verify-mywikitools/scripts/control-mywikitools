@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# Drive MyWikiTools local media CLIs from an isolated checkout install.
+set -euo pipefail
+
+SKILL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+find_repo_root() {
+  local dir="$1"
+  while [[ "${dir}" != "/" ]]; do
+    if [[ -d "${dir}/tools" && -d "${dir}/skills" ]]; then
+      printf '%s\n' "${dir}"
+      return 0
+    fi
+    dir="$(dirname "${dir}")"
+  done
+  echo "cannot find repo root from ${SKILL_DIR}" >&2
+  return 1
+}
+REPO_ROOT="$(find_repo_root "${SKILL_DIR}")"
+STATE_ROOT="${MWT_VERIFY_STATE:-/tmp/mwt-verify-state}"
+CURRENT_FILE="${STATE_ROOT}/current"
+
+usage() {
+  cat <<'EOF'
+Usage:
+  control-mywikitools launch
+  control-mywikitools doctor
+  control-mywikitools cli -- <command> [args...]
+  control-mywikitools cleanup
+EOF
+}
+
+need_run() {
+  if [[ ! -f "${CURRENT_FILE}" ]]; then
+    echo "no verification run; execute: control-mywikitools launch" >&2
+    exit 2
+  fi
+  # shellcheck disable=SC1090
+  source "${CURRENT_FILE}"
+  if [[ ! -d "${RUN_DIR}" ]]; then
+    echo "run directory missing: ${RUN_DIR}" >&2
+    exit 2
+  fi
+}
+
+cmd_launch() {
+  mkdir -p "${STATE_ROOT}"
+  if [[ -f "${CURRENT_FILE}" ]]; then
+    echo "a verification run is already active; cleanup first" >&2
+    exit 2
+  fi
+  local run_id run_dir evidence_dir venv
+  run_id="$(date +%Y%m%d%H%M%S)-$$"
+  run_dir="/tmp/mwt-verify-${run_id}"
+  evidence_dir="/tmp/mwt-verify-evidence-${run_id}"
+  venv="${run_dir}/venv"
+  mkdir -p "${run_dir}/library" "${run_dir}/fixtures" "${run_dir}/work" "${evidence_dir}"
+
+  python3 -m venv "${venv}"
+  "${venv}/bin/pip" install -q \
+    "${REPO_ROOT}/tools/audio-cut-cli" \
+    "${REPO_ROOT}/tools/video-extract-audio-cli" \
+    "${REPO_ROOT}/tools/srt-to-video-cli"
+
+  ffmpeg -hide_banner -nostdin -y \
+    -f lavfi -i "sine=frequency=440:duration=3" \
+    -ac 1 -ar 16000 "${run_dir}/fixtures/talk.wav" >/dev/null 2>&1
+  ffmpeg -hide_banner -nostdin -y \
+    -f lavfi -i "color=c=black:s=320x240:d=3" \
+    -f lavfi -i "sine=frequency=440:duration=3" \
+    -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac \
+    "${run_dir}/fixtures/clip.mp4" >/dev/null 2>&1
+  cat > "${run_dir}/fixtures/clip.srt" <<'SRT'
+1
+00:00:00,000 --> 00:00:01,500
+Verify line one
+
+2
+00:00:01,500 --> 00:00:03,000
+Verify line two
+SRT
+
+  cat > "${CURRENT_FILE}" <<EOF
+RUN_ID=${run_id}
+RUN_DIR=${run_dir}
+EVIDENCE_DIR=${evidence_dir}
+VENV=${venv}
+REPO_ROOT=${REPO_ROOT}
+EOF
+
+  echo "ready run_id=${run_id}"
+  echo "run_dir=${run_dir}"
+  echo "evidence_dir=${evidence_dir}"
+  echo "library=${run_dir}/library"
+  echo "fixtures=${run_dir}/fixtures"
+}
+
+cmd_doctor() {
+  need_run
+  local fail=0
+  local acut_path vea_path stv_path
+  export PATH="${VENV}/bin:${PATH}"
+  export VIDEO_TO_SRT_LIBRARY="${RUN_DIR}/library"
+  acut_path="$(command -v acut || true)"
+  vea_path="$(command -v vea || true)"
+  stv_path="$(command -v stv || true)"
+
+  echo "run_id=${RUN_ID}"
+  echo "repo=${REPO_ROOT}"
+  echo "venv=${VENV}"
+  echo "library=${VIDEO_TO_SRT_LIBRARY}"
+  echo "acut=${acut_path}"
+  echo "vea=${vea_path}"
+  echo "stv=${stv_path}"
+
+  if [[ "${acut_path}" != "${VENV}/bin/acut" ]]; then
+    echo "doctor: acut is not the verification venv binary" >&2
+    fail=1
+  fi
+  if [[ "${vea_path}" != "${VENV}/bin/vea" ]]; then
+    echo "doctor: vea is not the verification venv binary" >&2
+    fail=1
+  fi
+  if [[ "${stv_path}" != "${VENV}/bin/stv" ]]; then
+    echo "doctor: stv is not the verification venv binary" >&2
+    fail=1
+  fi
+  if [[ "${VIDEO_TO_SRT_LIBRARY}" == "${HOME}/MyResource" ]]; then
+    echo "doctor: library points at the user MyResource" >&2
+    fail=1
+  fi
+  if ! command -v ffmpeg >/dev/null || ! command -v ffprobe >/dev/null; then
+    echo "doctor: ffmpeg or ffprobe missing" >&2
+    fail=1
+  fi
+  if [[ ! -f "${RUN_DIR}/fixtures/talk.wav" || ! -f "${RUN_DIR}/fixtures/clip.mp4" ]]; then
+    echo "doctor: fixtures missing" >&2
+    fail=1
+  fi
+  if ! acut --help >/dev/null; then
+    echo "doctor: acut --help failed" >&2
+    fail=1
+  fi
+  if [[ "${fail}" -ne 0 ]]; then
+    echo "doctor: not worth driving" >&2
+    exit 1
+  fi
+  echo "doctor: ok"
+}
+
+cmd_cli() {
+  need_run
+  if [[ "${1:-}" == "--" ]]; then
+    shift
+  fi
+  if [[ "$#" -lt 1 ]]; then
+    echo "cli needs a command after --" >&2
+    exit 2
+  fi
+  export PATH="${VENV}/bin:${PATH}"
+  export VIDEO_TO_SRT_LIBRARY="${RUN_DIR}/library"
+  mkdir -p "${EVIDENCE_DIR}"
+  local stamp log_base
+  stamp="$(date +%H%M%S)-$$"
+  log_base="${EVIDENCE_DIR}/${stamp}"
+  {
+    echo "cwd=$(pwd)"
+    echo "PATH=${PATH}"
+    echo "VIDEO_TO_SRT_LIBRARY=${VIDEO_TO_SRT_LIBRARY}"
+    printf 'command:'
+    printf ' %q' "$@"
+    echo
+  } > "${log_base}.meta.txt"
+
+  set +e
+  "$@" > "${log_base}.stdout.txt" 2> "${log_base}.stderr.txt"
+  local code=$?
+  set -e
+  echo "${code}" > "${log_base}.exit.txt"
+  cat "${log_base}.stdout.txt"
+  cat "${log_base}.stderr.txt" >&2
+  echo "evidence=${log_base}" >&2
+  return "${code}"
+}
+
+cmd_cleanup() {
+  if [[ ! -f "${CURRENT_FILE}" ]]; then
+    echo "nothing to clean"
+    return 0
+  fi
+  # shellcheck disable=SC1090
+  source "${CURRENT_FILE}"
+  rm -rf "${RUN_DIR}"
+  rm -f "${CURRENT_FILE}"
+  echo "cleaned run_dir=${RUN_DIR}"
+  echo "evidence kept at ${EVIDENCE_DIR}"
+}
+
+main() {
+  local cmd="${1:-}"
+  shift || true
+  case "${cmd}" in
+    launch) cmd_launch "$@" ;;
+    doctor) cmd_doctor "$@" ;;
+    cli) cmd_cli "$@" ;;
+    cleanup) cmd_cleanup "$@" ;;
+    -h|--help|"") usage; exit 2 ;;
+    *) usage; exit 2 ;;
+  esac
+}
+
+main "$@"
