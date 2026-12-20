@@ -66,6 +66,46 @@ def test_dry_run_burn_prints_escaped_ffmpeg_command(tmp_path: Path):
     assert not output.exists()
 
 
+def test_dry_run_keeps_the_prepared_subtitle_file(tmp_path: Path):
+    video = _touch(tmp_path / "clip.mp4")
+    srt = tmp_path / "subs.srt"
+    srt.write_text(
+        "1\n00:00:00,000 --> 00:00:01,200\n没关系，太轻松了，救救我们。\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "out.mp4"
+    result = runner.invoke(
+        typer_app,
+        [str(video), str(srt), "-o", str(output), "--dry-run", "--json-output", "--font", "PingFang SC"],
+    )
+    assert result.exit_code == 0, result.stderr
+    payload = json.loads(result.stdout)
+    prepared = Path(payload["prepared_srt"])
+    assert prepared.is_file()
+    assert "没关系" in prepared.read_text(encoding="utf-8")
+    assert any(str(prepared) in part or prepared.name in part for part in payload["ffmpeg"])
+
+
+def test_burn_reads_bom_and_keeps_the_first_cue(tmp_path: Path):
+    video = _touch(tmp_path / "clip.mp4")
+    srt = tmp_path / "subs.srt"
+    srt.write_text(
+        "1\n00:00:00,000 --> 00:00:02,000\n没关系，太轻松了，救救我们。\n",
+        encoding="utf-8-sig",
+    )
+    output = tmp_path / "out.mp4"
+    result = runner.invoke(
+        typer_app,
+        [str(video), str(srt), "-o", str(output), "--dry-run", "--json-output", "--font", "PingFang SC"],
+    )
+    assert result.exit_code == 0, result.stderr
+    payload = json.loads(result.stdout)
+    prepared = Path(payload["prepared_srt"])
+    text = prepared.read_text(encoding="utf-8")
+    assert "没关系" in text
+    assert "救救我们" in text
+
+
 def test_dry_run_json_soft_uses_mov_text(tmp_path: Path):
     video = _touch(tmp_path / "clip.mp4")
     srt = _touch(tmp_path / "subs.srt")

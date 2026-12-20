@@ -475,6 +475,20 @@ def test_different_overlapping_cue_is_kept():
     assert result[0].end == 2.5
 
 
+def test_substring_text_within_point_six_seconds_stays_separate():
+    cues = [Cue(1.0, 1.4, "no"), Cue(1.3, 1.8, "know")]
+    result = normalize_cues(cues)
+    assert [cue.english for cue in result] == ["no", "know"]
+
+
+def test_same_text_ignoring_case_merges_within_point_six_seconds():
+    cues = [Cue(1.0, 1.4, "Know"), Cue(1.3, 1.8, "know")]
+    result = normalize_cues(cues)
+    assert [cue.english for cue in result] == ["Know"]
+    assert result[0].start == 1.0
+    assert result[0].end == 1.8
+
+
 def test_vad_rescue_only_scans_gaps_not_full_windows():
     import numpy as np
     from types import SimpleNamespace
@@ -666,6 +680,52 @@ def test_custom_output_is_recorded_and_later_copy_skips(capsys, tmp_path, monkey
     assert not (library / "copy").exists()
     assert library_srt_path(library, video, "medium", "en").is_file()
     assert not list(library.rglob("*.json"))
+
+
+def test_skipped_video_copies_existing_subtitle_to_output(tmp_path, monkeypatch):
+    from video_to_srt_cli.cli import main
+
+    library = use_library(monkeypatch, tmp_path)
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"same-bytes")
+    calls = []
+
+    def fake_transcribe(video, *args, **kwargs):
+        calls.append(video)
+        return [Cue(0, 1, "hello", "你好")]
+
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
+    assert main([str(video), "--language", "en"]) == 0
+    library_srt = library_srt_path(library, video, "medium", "en")
+    custom = tmp_path / "out" / "custom.srt"
+    assert main([str(video), "--language", "en", "-o", str(custom)]) == 0
+    assert calls == [video]
+    assert custom.read_text(encoding="utf-8") == library_srt.read_text(encoding="utf-8")
+
+
+def test_skipped_video_refuses_existing_output_without_force(capsys, tmp_path, monkeypatch):
+    import json
+    from video_to_srt_cli.cli import main
+
+    library = use_library(monkeypatch, tmp_path)
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"same-bytes")
+
+    def fake_transcribe(video, *args, **kwargs):
+        return [Cue(0, 1, "hello", "你好")]
+
+    monkeypatch.setattr("video_to_srt_cli.pipeline.transcribe", fake_transcribe)
+    assert main([str(video), "--language", "en"]) == 0
+    capsys.readouterr()
+    custom = tmp_path / "out" / "custom.srt"
+    custom.parent.mkdir()
+    custom.write_text("keep me", encoding="utf-8")
+    with pytest.raises(SystemExit) as exc:
+        main([str(video), "--language", "en", "-o", str(custom), "-e"])
+    assert exc.value.code == 2
+    assert custom.read_text(encoding="utf-8") == "keep me"
+    assert "输出已存在" in json.loads(capsys.readouterr().err)["error"]
+    assert library_srt_path(library, video, "medium", "en").is_file()
 
 
 def test_different_whisper_model_keeps_its_own_directory(tmp_path, monkeypatch):
