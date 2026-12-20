@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
 from .policy import Policy, validate_policy
-from .schedule import add_months, today_shanghai
+from .schedule import today_shanghai
 
 BEIJING_INDEX = "https://jtgl.beijing.gov.cn/jgj/lszt/659722/660341/"
 TIANJIN_LAST_KNOWN = "https://www.tj.gov.cn/sy/zwdt/bmdt/202503/t20250325_6891873.html"
@@ -18,6 +18,7 @@ class SourceResult:
     policy: Policy | None
     status: str
     detail: str = ""
+    upcoming: Policy | None = None
 
 
 def fetch_text(url: str, timeout: int = 15) -> str:
@@ -137,16 +138,18 @@ def parse_beijing_policies(text_or_html: str, source_url: str, checked: datetime
     return sorted(unique.values(), key=lambda p: p.valid_from)
 
 
-def _select_beijing_policy(policies: list[Policy], today: date) -> Policy | None:
+def _beijing_cycle_pair(policies: list[Policy], today: date) -> tuple[Policy | None, Policy | None]:
+    """Return the cycle in force today and the next cycle, when the notice has one."""
     active = [policy for policy in policies if policy.is_valid_on(today)]
     future = [policy for policy in policies if policy.valid_from > today]
     if active:
         current = max(active, key=lambda policy: policy.valid_from)
-        upcoming = [policy for policy in future if policy.valid_from > current.valid_until]
-        if upcoming and today >= add_months(current.valid_until, -1):
-            return min(upcoming, key=lambda policy: policy.valid_from)
-        return current
-    return min(future, key=lambda policy: policy.valid_from) if future else None
+        later = [policy for policy in future if policy.valid_from > current.valid_until]
+        upcoming = min(later, key=lambda policy: policy.valid_from) if later else None
+        return current, upcoming
+    if future:
+        return min(future, key=lambda policy: policy.valid_from), None
+    return None, None
 
 
 def fetch_beijing(fetcher=fetch_text, now: datetime | None = None) -> SourceResult:
@@ -155,9 +158,9 @@ def fetch_beijing(fetcher=fetch_text, now: datetime | None = None) -> SourceResu
     policies = parse_beijing_policies(index_html, BEIJING_INDEX, checked)
     local_day = today_shanghai(checked)
     if policies:
-        policy = _select_beijing_policy(policies, local_day)
+        policy, later = _beijing_cycle_pair(policies, local_day)
         if policy:
-            return SourceResult(policy, "published")
+            return SourceResult(policy, "published", upcoming=later)
 
     # 交管局专题页链接至政府年度通告；从官方链接发现正文，正文含多个轮换周期。
     links = LinkCollector()
@@ -172,9 +175,9 @@ def fetch_beijing(fetcher=fetch_text, now: datetime | None = None) -> SourceResu
         try:
             page = fetcher(detail_url)
             policies = parse_beijing_policies(page, detail_url, checked)
-            policy = _select_beijing_policy(policies, local_day)
+            policy, later = _beijing_cycle_pair(policies, local_day)
             if policy:
-                return SourceResult(policy, "published")
+                return SourceResult(policy, "published", upcoming=later)
         except (OSError, ValueError):
             continue
     return SourceResult(None, "unconfirmed", "未能从北京官方通告解析到当前或下一有效轮换周期")

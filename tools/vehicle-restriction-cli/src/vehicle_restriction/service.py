@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from .schedule import check_due, record_published, record_unpublished
+from .schedule import add_months, check_due, record_published, record_unpublished
 from .registry import get_provider
 from .storage import get_policy, get_schedule_policy
 
@@ -26,12 +26,18 @@ def refresh_city(state: dict, city: str, today: date, providers=None) -> str:
             raise ValueError(f"provider returned mismatched city policy: {result.policy.city}")
         if result.policy.valid_from <= today:
             state.setdefault("policies", {})[city] = result.policy.to_dict()
-            # 官网返回现行周期即视为当前政策集的权威快照；旧的待生效缓存可能已被撤回或调整。
-            state.setdefault("upcoming_policies", {}).pop(city, None)
+            later = result.upcoming
+            if later is not None and later.valid_from > today:
+                state.setdefault("upcoming_policies", {})[city] = later.to_dict()
+                anchor = later
+            else:
+                # 同一份结果里没有下一周期时，丢掉可能已过时的待生效缓存。
+                state.setdefault("upcoming_policies", {}).pop(city, None)
+                anchor = result.policy
         else:
             state.setdefault("upcoming_policies", {})[city] = result.policy.to_dict()
-        next_known = get_schedule_policy(state, city)
-        next_check = __import__("vehicle_restriction.schedule", fromlist=["add_months"]).add_months(next_known.valid_until, -1)
+            anchor = get_schedule_policy(state, city)
+        next_check = add_months(anchor.valid_until, -1)
         state["checks"][city] = {"next_check_date": next_check.isoformat(), "last_result": "published", "last_checked": today.isoformat()}
         return "published"
     if current:

@@ -294,7 +294,7 @@ def run_codex_turn(
         finally:
             stop.set()
             if hb_thread:
-                hb_thread.join(timeout=0.5)
+                hb_thread.join()
 
         if proc.poll() is None:
             try:
@@ -339,6 +339,9 @@ def run_codex_turn(
             if not output:
                 output = err
             ok = False
+        elif not output.strip():
+            ok = False
+            err = "codex 无输出"
 
         return CodexTurnResult(
             ok=ok,

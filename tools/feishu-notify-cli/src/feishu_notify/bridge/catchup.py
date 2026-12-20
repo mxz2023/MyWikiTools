@@ -16,6 +16,7 @@ from feishu_notify.bridge.state import (
     mark_dispatched,
 )
 from feishu_notify.config import load_config
+from feishu_notify.pipeline import process_send
 
 # Avoid re-running Codex on pasted automation digests during catch-up.
 _MAX_CATCHUP_PROMPT_CHARS = 400
@@ -59,7 +60,62 @@ def _is_user_text(msg: dict[str, Any], user_open_id: str) -> bool:
         return False
     if msg.get("deleted"):
         return False
-    return msg.get("msg_type") == "text"
+    return msg.get("msg_type") in ("text", "post")
+
+
+def _plain_post(raw: str) -> str:
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return raw.strip()
+    if not isinstance(parsed, dict):
+        return raw.strip()
+    lines: list[str] = []
+    title = parsed.get("title")
+    if isinstance(title, str) and title.strip():
+        lines.append(title.strip())
+    rows = parsed.get("content")
+    if not isinstance(rows, list):
+        return "\n".join(lines).strip()
+    for row in rows:
+        nodes = [row] if isinstance(row, dict) else row
+        if not isinstance(nodes, list):
+            continue
+        bits: list[str] = []
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            text = node.get("text")
+            if isinstance(text, str) and text:
+                bits.append(text)
+        if bits:
+            lines.append("".join(bits))
+    return "\n".join(lines).strip()
+
+
+def _replay_text(msg: dict[str, Any]) -> str:
+    raw = msg.get("content")
+    if isinstance(raw, dict):
+        raw = json.dumps(raw, ensure_ascii=False)
+    text = str(raw or "").strip()
+    if msg.get("msg_type") == "post":
+        return _plain_post(text)
+    return text
+
+
+def _send_overlong_notice() -> None:
+    process_send(
+        {
+            "fnp_version": 1,
+            "scene": "notify.plain",
+            "format": "text",
+            "route": "dm_self",
+            "payload": {
+                "summary": "这条消息超过 400 字，重启后没有自动补跑。请缩短后再发一次。",
+            },
+        },
+        dry_run=False,
+    )
 
 
 def _is_bot_message(msg: dict[str, Any]) -> bool:
@@ -158,10 +214,8 @@ def pending_user_events(
         mid = str(msg.get("message_id") or "")
         if not mid or mid in dispatched or is_in_flight(mid):
             continue
-        content = str(msg.get("content") or "").strip()
+        content = _replay_text(msg)
         if not content:
-            continue
-        if len(content) > _MAX_CATCHUP_PROMPT_CHARS:
             continue
         if _has_conclusion_after(chronological, idx, user_id=user_id, user_content=content):
             mark_dispatched(mid)
@@ -172,7 +226,7 @@ def pending_user_events(
                 "event_id": f"catchup-{mid}",
                 "message_id": mid,
                 "chat_id": resolved_chat or str(msg.get("chat_id") or ""),
-                "message_type": "text",
+                "message_type": str(msg.get("msg_type") or "text"),
                 "sender_id": user_id,
                 "content": content,
             }
@@ -199,8 +253,25 @@ def run_catch_up(
         print("[bridge] catch-up: 无未回复的用户消息", file=sys.stderr, flush=True)
         return 0
     for event in events:
-        preview = str(event.get("content") or "")[:60]
+        content = str(event.get("content") or "")
+        preview = content[:60]
         mid = str(event.get("message_id") or "")
+        if len(content) > _MAX_CATCHUP_PROMPT_CHARS:
+            print(
+                f"[bridge] catch-up 消息过长，改为短通知 message_id={mid}",
+                file=sys.stderr,
+                flush=True,
+            )
+            if dry_run:
+                continue
+            try:
+                _send_overlong_notice()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[bridge] catch-up 短通知失败 mid={mid}: {exc}", file=sys.stderr, flush=True)
+                continue
+            if mid:
+                mark_dispatched(mid)
+            continue
         print(f"[bridge] catch-up 补跑 message_id={mid} {preview!r}", file=sys.stderr, flush=True)
         if dry_run:
             continue
