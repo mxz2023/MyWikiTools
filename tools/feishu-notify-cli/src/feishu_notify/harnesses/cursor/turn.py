@@ -224,7 +224,7 @@ def run_cursor_turn(
     finally:
         stop.set()
         if hb_thread:
-            hb_thread.join(timeout=0.5)
+            hb_thread.join()
 
     if proc.poll() is None:
         try:

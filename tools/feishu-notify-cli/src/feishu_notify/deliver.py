@@ -44,12 +44,13 @@ def _run_lark(args: list[str]) -> dict[str, Any]:
     if proc.returncode != 0:
         raise DeliveryError(proc.stderr.strip() or proc.stdout.strip() or "lark-cli failed")
     out = proc.stdout.strip()
-    if not out:
-        return {}
     try:
-        return json.loads(out)
+        parsed = json.loads(out) if out else None
     except json.JSONDecodeError:
-        return {"raw_stdout": out}
+        parsed = None
+    if not isinstance(parsed, dict) or parsed.get("ok") is False:
+        raise DeliveryError(proc.stderr.strip() or out or "lark-cli rejected the message")
+    return parsed
 
 
 def _send_file_message(

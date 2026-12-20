@@ -35,3 +35,27 @@ def test_two_threads_only_one_claim_wins(tmp_path, monkeypatch):
         thread.join()
 
     assert sorted(results) == ["claimed", "in_flight"]
+
+
+def test_dispatched_cap_keeps_newest_ids(tmp_path, monkeypatch):
+    _use_tmp_state(tmp_path, monkeypatch)
+    state.mark_dispatched("zzz")
+    for index in range(500):
+        state.mark_dispatched(f"a{index:03d}")
+    ids = state.load_dispatched_ids()
+    assert "zzz" not in ids
+    assert "a000" in ids
+    assert "a499" in ids
+    assert len(ids) == 500
+
+
+def test_in_flight_cap_keeps_newest_ids(tmp_path, monkeypatch):
+    _use_tmp_state(tmp_path, monkeypatch)
+    assert state.claim_message("zzz") == "claimed"
+    for index in range(100):
+        assert state.claim_message(f"a{index:03d}") == "claimed"
+    flight = state.load_in_flight_ids()
+    assert "zzz" not in flight
+    assert "a000" in flight
+    assert "a099" in flight
+    assert len(flight) == 100

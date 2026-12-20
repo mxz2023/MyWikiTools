@@ -113,7 +113,14 @@ class FeishuCodexProgress:
             return f"{elapsed}s · {steps} 步"
         return f"{elapsed}s"
 
-    def _patch(self, *, title: str, status: str = "running", force: bool = False) -> None:
+    def _patch(
+        self,
+        *,
+        title: str,
+        status: str = "running",
+        force: bool = False,
+        report_failure: bool = False,
+    ) -> None:
         now = time.monotonic()
         if not force and (now - self._last_patch) < self._interval:
             return
@@ -147,6 +154,8 @@ class FeishuCodexProgress:
             )
         except Exception as exc:  # noqa: BLE001
             print(f"[bridge] progress patch failed: {exc}", file=sys.stderr, flush=True)
+            if report_failure:
+                raise
 
     def start(self) -> None:
         self.feed.push(self._start_line)
@@ -170,4 +179,4 @@ class FeishuCodexProgress:
         elif not ok:
             self._footer_md = "（未得到有效回复）"
         status = "success" if ok else "failed"
-        self._patch(title=self._ack_title(), status=status, force=True)
+        self._patch(title=self._ack_title(), status=status, force=True, report_failure=True)

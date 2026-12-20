@@ -1,5 +1,6 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
+from vehicle_restriction.service import refresh_city, reminder
 from vehicle_restriction.sources import (
     BEIJING_INDEX,
     fetch_beijing,
@@ -71,7 +72,34 @@ def test_fetch_beijing_follows_official_link_and_selects_current_or_next_by_date
     assert current_result.policy.valid_from.isoformat() == "2026-09-28"
     assert current_result.policy.source_url.endswith("t20260323_4564097.html")
     assert upcoming_result.status == "published"
-    assert upcoming_result.policy.valid_from.isoformat() == "2026-12-28"
+    assert upcoming_result.policy.valid_from.isoformat() == "2026-09-28"
+    assert upcoming_result.policy.weekday_groups[0] == frozenset({"5", "0"})
+    assert upcoming_result.upcoming.valid_from.isoformat() == "2026-12-28"
+    assert upcoming_result.upcoming.weekday_groups[0] == frozenset({"4", "9"})
+
+
+def test_last_month_refresh_keeps_in_force_cycle_for_november_30():
+    pages = {
+        BEIJING_INDEX: '<a href="https://www.beijing.gov.cn/zhengce/zhengcefagui/202603/t20260323_4564097.html">机动车限行</a>',
+        "https://www.beijing.gov.cn/zhengce/zhengcefagui/202603/t20260323_4564097.html": annual_notice_html(),
+    }
+
+    def provider():
+        return fetch_beijing(lambda url: pages[url], datetime(2026, 11, 27, tzinfo=timezone.utc))
+
+    state = {"policies": {}, "checks": {}}
+    result = refresh_city(state, "beijing", date(2026, 11, 27), providers={"beijing": provider})
+    notice = reminder(state, "beijing", "5", date(2026, 11, 30))
+
+    assert result == "published"
+    assert state["policies"]["beijing"]["valid_from"] == "2026-09-28"
+    assert state["policies"]["beijing"]["weekday_groups"]["0"] == ["0", "5"]
+    assert state["upcoming_policies"]["beijing"]["valid_from"] == "2026-12-28"
+    assert state["checks"]["beijing"]["next_check_date"] == "2027-02-28"
+    assert notice["policy_status"] == "confirmed"
+    assert notice["rotation_group"] == ["0", "5"]
+    assert notice["travel_status"] == "unknown"
+    assert "没有已确认" not in notice["reason"]
 
 
 def test_beijing_fetch_does_not_call_fetcher_for_external_candidate():

@@ -12,16 +12,25 @@ def state_path() -> Path:
     return p
 
 
+def _cap_recent(items: object, limit: int) -> list[str]:
+    """Keep the newest ids. Callers append on claim or dispatch, so the tail is recent."""
+    if not isinstance(items, list):
+        return []
+    ordered: list[str] = []
+    for raw in items:
+        if not raw:
+            continue
+        text = str(raw)
+        if text in ordered:
+            ordered.remove(text)
+        ordered.append(text)
+    return ordered[-limit:]
+
+
 def _normalize(data: dict[str, Any]) -> dict[str, list[str]]:
-    ids = data.get("message_ids")
-    flight = data.get("in_flight")
     return {
-        "message_ids": sorted({str(x) for x in ids if x})[-500:]
-        if isinstance(ids, list)
-        else [],
-        "in_flight": sorted({str(x) for x in flight if x})[-100:]
-        if isinstance(flight, list)
-        else [],
+        "message_ids": _cap_recent(data.get("message_ids"), 500),
+        "in_flight": _cap_recent(data.get("in_flight"), 100),
     }
 
 
@@ -82,17 +91,17 @@ def claim_message(message_id: str) -> str:
 
     def _mut(data: dict[str, list[str]]) -> dict[str, list[str]]:
         nonlocal status
-        ids = set(data.get("message_ids") or [])
-        flight = set(data.get("in_flight") or [])
+        ids = list(data.get("message_ids") or [])
+        flight = list(data.get("in_flight") or [])
         if mid in ids:
             status = "dispatched"
             return data
         if mid in flight:
             status = "in_flight"
             return data
-        flight.add(mid)
+        flight.append(mid)
         status = "claimed"
-        return {"message_ids": sorted(ids), "in_flight": sorted(flight)}
+        return {"message_ids": ids, "in_flight": flight}
 
     _with_lock(_mut)
     return status
@@ -104,11 +113,10 @@ def mark_dispatched(message_id: str) -> None:
         return
 
     def _mut(data: dict[str, list[str]]) -> dict[str, list[str]]:
-        ids = set(data.get("message_ids") or [])
-        ids.add(mid)
-        flight = set(data.get("in_flight") or [])
-        flight.discard(mid)
-        return {"message_ids": sorted(ids), "in_flight": sorted(flight)}
+        ids = [item for item in list(data.get("message_ids") or []) if item != mid]
+        ids.append(mid)
+        flight = [item for item in list(data.get("in_flight") or []) if item != mid]
+        return {"message_ids": ids, "in_flight": flight}
 
     _with_lock(_mut)
 
@@ -119,9 +127,9 @@ def mark_in_flight(message_id: str) -> None:
         return
 
     def _mut(data: dict[str, list[str]]) -> dict[str, list[str]]:
-        flight = set(data.get("in_flight") or [])
-        flight.add(mid)
-        return {**data, "in_flight": sorted(flight)}
+        flight = [item for item in list(data.get("in_flight") or []) if item != mid]
+        flight.append(mid)
+        return {**data, "in_flight": flight}
 
     _with_lock(_mut)
 
@@ -143,10 +151,9 @@ def clear_in_flight(message_id: str) -> None:
         return
 
     def _mut(data: dict[str, list[str]]) -> dict[str, list[str]]:
-        flight = set(data.get("in_flight") or [])
+        flight = list(data.get("in_flight") or [])
         if mid not in flight:
             return data
-        flight.discard(mid)
-        return {**data, "in_flight": sorted(flight)}
+        return {**data, "in_flight": [item for item in flight if item != mid]}
 
     _with_lock(_mut)

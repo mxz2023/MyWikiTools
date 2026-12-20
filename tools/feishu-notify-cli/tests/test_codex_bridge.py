@@ -1,5 +1,9 @@
+import io
+import threading
+import time
 from pathlib import Path
 
+from feishu_notify.harnesses.codex import bridge as codex_bridge
 from feishu_notify.harnesses.codex.bridge import (
     _parse_agent_text_from_jsonl,
     _parse_thread_id_from_jsonl,
@@ -89,6 +93,94 @@ def test_thread_id_for_policy_legacy_requires_new_session(tmp_path: Path):
     put_thread_id(key, "01a-old", store_path=store)
     assert thread_id_for_policy(key, inbound_read_only=True, store_path=store) is None
     assert thread_id_for_policy(key, inbound_read_only=False, store_path=store) is None
+
+
+class _EmptyOut:
+    def readline(self):
+        return ""
+
+
+class _EmptyProc:
+    def __init__(self):
+        self.returncode = 0
+        self.stdout = _EmptyOut()
+        self.stderr = io.StringIO("")
+
+    def poll(self):
+        return 0
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        self.returncode = -9
+
+
+def test_codex_turn_empty_reply_is_failure(monkeypatch, tmp_path: Path):
+    monkeypatch.setattr(codex_bridge, "thread_id_for_policy", lambda *args, **kwargs: None)
+    monkeypatch.setattr(codex_bridge.subprocess, "Popen", lambda *args, **kwargs: _EmptyProc())
+    result = codex_bridge.run_codex_turn(
+        prompt="hi",
+        workspace=tmp_path,
+        chat_id="oc_test",
+        cfg={"bridge": {"read_only": True}},
+        timeout_sec=5,
+    )
+    assert result.exit_code == 0
+    assert result.ok is False
+    assert result.error
+
+
+class _HoldStdout:
+    def __init__(self, started: threading.Event):
+        self._started = started
+        self._done = False
+
+    def readline(self):
+        if self._done:
+            return ""
+        assert self._started.wait(2)
+        self._done = True
+        return ""
+
+
+class _HoldProc:
+    def __init__(self, started: threading.Event):
+        self.returncode = 0
+        self.stdout = _HoldStdout(started)
+        self.stderr = io.StringIO("")
+
+    def poll(self):
+        return 0
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        self.returncode = -9
+
+
+def test_codex_turn_waits_until_heartbeat_finishes(monkeypatch, tmp_path: Path):
+    started = threading.Event()
+    finished = threading.Event()
+
+    def heartbeat():
+        started.set()
+        time.sleep(1.0)
+        finished.set()
+
+    monkeypatch.setattr(codex_bridge, "thread_id_for_policy", lambda *args, **kwargs: None)
+    monkeypatch.setattr(codex_bridge.subprocess, "Popen", lambda *args, **kwargs: _HoldProc(started))
+    codex_bridge.run_codex_turn(
+        prompt="hi",
+        workspace=tmp_path,
+        chat_id="oc_test",
+        cfg={"bridge": {"read_only": True}},
+        timeout_sec=5,
+        progress_heartbeat=heartbeat,
+        heartbeat_sec=0.05,
+    )
+    assert finished.is_set()
 
 
 def test_thread_id_for_policy_matches_stored(tmp_path: Path):
