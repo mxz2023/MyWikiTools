@@ -30,6 +30,61 @@ def _parse_apple_datetime(raw: str) -> str:
     return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _record_key(elem: ET.Element, type_name: str) -> str:
+    sample_uuid = (elem.get("uuid") or "").strip()
+    if sample_uuid:
+        return sample_uuid
+    return ":".join(
+        (
+            elem.get("sourceVersion") or "",
+            elem.get("sourceName") or "",
+            elem.get("startDate") or "",
+            elem.get("endDate") or "",
+            type_name,
+        )
+    )
+
+
+def _workout_key(elem: ET.Element, start: str, end: str) -> str:
+    sample_uuid = (elem.get("uuid") or "").strip()
+    if sample_uuid:
+        return sample_uuid
+    return ":".join(
+        (
+            "workout",
+            elem.get("sourceName") or "",
+            start,
+            end,
+            elem.get("workoutActivityType") or "",
+        )
+    )
+
+
+def _duration_sec(raw: str | None, unit: str | None) -> float:
+    value = float(raw or 0)
+    key = (unit or "min").strip().lower()
+    if key in {"s", "sec", "second", "seconds"}:
+        return value
+    if key in {"h", "hr", "hour", "hours"}:
+        return value * 3600.0
+    return value * 60.0
+
+
+def _distance_m(raw: str | None, unit: str | None) -> float | None:
+    if raw is None or raw == "":
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    key = (unit or "km").strip().lower()
+    if key in {"mi", "mile", "miles"}:
+        return value * 1609.344
+    if key in {"m", "meter", "meters"}:
+        return value
+    return value * 1000.0
+
+
 def file_sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as f:
@@ -84,7 +139,7 @@ def import_export_xml(
                 kind, unit = _QUANTITY_TYPES[t]
                 quantities.append(
                     {
-                        "uuid": elem.get("sourceVersion", "") + ":" + (elem.get("startDate") or "") + ":" + t,
+                        "uuid": _record_key(elem, t),
                         "kind": kind,
                         "value": float(elem.get("value") or 0),
                         "unit": unit,
@@ -98,7 +153,7 @@ def import_export_xml(
             elif t in _CATEGORY_TYPES:
                 categories.append(
                     {
-                        "uuid": (elem.get("sourceVersion") or "") + ":" + (elem.get("startDate") or "") + ":" + t,
+                        "uuid": _record_key(elem, t),
                         "kind": _CATEGORY_TYPES[t],
                         "value": elem.get("value") or "",
                         "start_at": _parse_apple_datetime(elem.get("startDate") or ""),
@@ -113,15 +168,15 @@ def import_export_xml(
             end = _parse_apple_datetime(elem.get("endDate") or "")
             workouts.append(
                 {
-                    "uuid": f"workout:{start}:{elem.get('workoutActivityType')}",
+                    "uuid": _workout_key(elem, start, end),
                     "activity_type": (elem.get("workoutActivityType") or "unknown").replace(
                         "HKWorkoutActivityType", ""
                     ),
                     "start_at": start,
                     "end_at": end,
-                    "duration_sec": float(elem.get("duration") or 0),
+                    "duration_sec": _duration_sec(elem.get("duration"), elem.get("durationUnit")),
                     "energy_kcal": _optional_float(elem.get("totalEnergyBurned")),
-                    "distance_m": _optional_float(elem.get("totalDistance")),
+                    "distance_m": _distance_m(elem.get("totalDistance"), elem.get("totalDistanceUnit")),
                     "source_name": elem.get("sourceName"),
                     "metadata_json": None,
                 }

@@ -33,10 +33,10 @@ def sleep_rows(records: list[Any]) -> list[dict[str, Any]]:
     for day_rec in records:
         day = day_rec.date
         if day_rec.sessions:
-            for i, sess in enumerate(day_rec.sessions):
+            for sess in day_rec.sessions:
                 rows.append(
                     {
-                        "id": f"{day}:{sess.start_epoch_s}:{i}",
+                        "id": f"{day}:{sess.start_epoch_s}",
                         "day": day,
                         "start_at": _epoch_iso(sess.start_epoch_s),
                         "end_at": _epoch_iso(sess.end_epoch_s),

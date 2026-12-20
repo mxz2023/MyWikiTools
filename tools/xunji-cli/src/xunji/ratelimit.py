@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import stat
@@ -45,13 +46,21 @@ def _write(state: dict[str, float]) -> None:
 
 def reserve(key: str, window_s: float) -> int | None:
     """Return retry_after_ms when the window is still open. Otherwise record this call."""
-    state = _read()
-    current = now()
-    last = state.get(key)
-    if last is not None and current - last < window_s:
-        remain_ms = int((window_s - (current - last)) * 1000)
-        return max(remain_ms, 1)
-    state[key] = current
-    _write(state)
-    return None
+    ensure_data_dir()
+    path = ratelimit_path()
+    lock_path = path.with_name(path.name + ".lock")
+    with lock_path.open("a+") as lockf:
+        fcntl.flock(lockf.fileno(), fcntl.LOCK_EX)
+        try:
+            state = _read()
+            current = now()
+            last = state.get(key)
+            if last is not None and current - last < window_s:
+                remain_ms = int((window_s - (current - last)) * 1000)
+                return max(remain_ms, 1)
+            state[key] = current
+            _write(state)
+            return None
+        finally:
+            fcntl.flock(lockf.fileno(), fcntl.LOCK_UN)
 

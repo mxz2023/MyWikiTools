@@ -185,19 +185,29 @@ def query_quantities(
     limit: int = 5000,
 ) -> list[dict[str, Any]]:
     init_db()
+    page_size = limit
+    if page_size <= 0:
+        return []
+    collected: list[dict[str, Any]] = []
+    offset = 0
     with connect() as conn:
-        cur = conn.execute(
-            """
-            SELECT uuid, kind, value, unit, start_at, end_at,
-                   source_name, source_bundle, metadata_json
-            FROM quantity_samples
-            WHERE kind = ? AND start_at >= ? AND start_at < ?
-            ORDER BY start_at
-            LIMIT ?
-            """,
-            (kind, start, end, limit),
-        )
-        return [_row_quantity(r) for r in cur.fetchall()]
+        while True:
+            cur = conn.execute(
+                """
+                SELECT uuid, kind, value, unit, start_at, end_at,
+                       source_name, source_bundle, metadata_json
+                FROM quantity_samples
+                WHERE kind = ? AND start_at >= ? AND start_at < ?
+                ORDER BY start_at, uuid
+                LIMIT ? OFFSET ?
+                """,
+                (kind, start, end, page_size, offset),
+            )
+            page = [_row_quantity(r) for r in cur.fetchall()]
+            collected.extend(page)
+            if len(page) < page_size:
+                return collected
+            offset += len(page)
 
 
 def query_categories(

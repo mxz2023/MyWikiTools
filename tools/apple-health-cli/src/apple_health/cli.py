@@ -183,6 +183,16 @@ def cmd_import(
     _emit(body, json_output=json_output)
 
 
+def _largest_source_total(rows: list[dict[str, Any]]) -> float:
+    totals: dict[str | None, float] = {}
+    for row in rows:
+        source = row.get("source_name")
+        totals[source] = totals.get(source, 0.0) + float(row["value"])
+    if not totals:
+        return 0.0
+    return max(totals.values())
+
+
 def _query_range(start: str | None, end: str | None, days: int) -> tuple[str, str]:
     now = datetime.now(timezone.utc)
     end_dt = _parse_bound(end, now)
@@ -200,7 +210,10 @@ def cmd_steps(
     """Query cached step samples."""
     s, e = _query_range(start, end, days)
     rows = store.query_quantities("steps", s, e)
-    _emit({"samples": rows, "total_steps": sum(r["value"] for r in rows)}, json_output=json_output)
+    _emit(
+        {"samples": rows, "total_steps": _largest_source_total(rows)},
+        json_output=json_output,
+    )
 
 
 @app.command("heart-rate")

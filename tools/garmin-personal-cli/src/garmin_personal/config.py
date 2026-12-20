@@ -87,13 +87,15 @@ def set_profile(
     token_url: str | None = None,
 ) -> None:
     cfg = load_raw_config()
-    cfg.setdefault("profiles", {})
-    entry: dict[str, Any] = {"api_key": api_key}
+    profiles = cfg.setdefault("profiles", {})
+    current = profiles.get(name)
+    entry = dict(current) if isinstance(current, dict) else {}
+    entry["api_key"] = api_key
     if api_base is not None:
         entry["api_base"] = api_base
     if token_url is not None:
         entry["token_url"] = token_url
-    cfg["profiles"][name] = entry
+    profiles[name] = entry
     save_raw_config(cfg)
 
 

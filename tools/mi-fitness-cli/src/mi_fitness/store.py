@@ -181,6 +181,9 @@ def upsert_daily_activity(rows: list[dict[str, Any]]) -> tuple[int, int]:
 
 def upsert_sleep(rows: list[dict[str, Any]]) -> tuple[int, int]:
     ins, upd = 0, 0
+    ids_by_day: dict[str, list[str]] = {}
+    for row in rows:
+        ids_by_day.setdefault(row["day"], []).append(row["id"])
     with connect() as conn:
         for row in rows:
             rid = row["id"]
@@ -219,6 +222,13 @@ def upsert_sleep(rows: list[dict[str, Any]]) -> tuple[int, int]:
                 upd += 1
             else:
                 ins += 1
+        for day, ids in ids_by_day.items():
+            keep = list(dict.fromkeys(ids))
+            marks = ",".join("?" for _ in keep)
+            conn.execute(
+                f"DELETE FROM sleep_records WHERE day = ? AND id NOT IN ({marks})",
+                (day, *keep),
+            )
     return ins, upd
 
 
@@ -415,7 +425,7 @@ def query_workouts(since: date, until: date) -> list[dict[str, Any]]:
             SELECT id, sport, start_at, end_at, duration_sec, distance_m,
                    calories, avg_hr, max_hr, raw_json
             FROM workouts
-            WHERE date(start_at) >= ? AND date(start_at) <= ?
+            WHERE date(start_at, 'localtime') >= ? AND date(start_at, 'localtime') <= ?
             ORDER BY start_at DESC
             """,
             (since.isoformat(), until.isoformat()),
@@ -430,7 +440,7 @@ def query_weight(since: date, until: date, *, full: bool = False) -> list[dict[s
             SELECT id, measured_at, weight_kg, bmi, body_fat_pct, muscle_kg,
                    composition_json, raw_json
             FROM body_measurements
-            WHERE date(measured_at) >= ? AND date(measured_at) <= ?
+            WHERE date(measured_at, 'localtime') >= ? AND date(measured_at, 'localtime') <= ?
             ORDER BY measured_at DESC
             """,
             (since.isoformat(), until.isoformat()),
