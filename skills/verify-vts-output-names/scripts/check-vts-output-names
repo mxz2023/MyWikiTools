@@ -42,13 +42,14 @@ run_tlc() {
     java -XX:+UseParallelGC -cp "${JAR}" tlc2.TLC \
       -config "${cfg}" \
       -workers 1 \
+      -deadlock \
       -metadir "${tlc_dir}/states" \
       -cleanup \
       VtsOutputNames.tla
   ) | tee "${WORK}/${label}.tlc.txt"
   local code=${PIPESTATUS[0]}
   set -e
-  echo "tlc_exit=${code}"
+  echo "tlc_exit=${code}" | tee -a "${WORK}/${label}.tlc.txt"
   return 0
 }
 
@@ -108,3 +109,15 @@ else:
 
 raise SystemExit(1 if findings else 0)
 PY
+
+current_exit="$(sed -n 's/^tlc_exit=//p' "${WORK}/current.tlc.txt" | tail -1)"
+mutant_exit="$(sed -n 's/^tlc_exit=//p' "${WORK}/mutant-ignore-owned.tlc.txt" | tail -1)"
+if [[ "${current_exit}" != "0" ]]; then
+  echo "FINDING: current model failed TLC (exit ${current_exit})"
+  exit 1
+fi
+if [[ "${mutant_exit}" == "0" ]]; then
+  echo "FINDING: mutant passed TLC, so the check cannot fail"
+  exit 1
+fi
+echo "OK: current model holds and the mutant fails"

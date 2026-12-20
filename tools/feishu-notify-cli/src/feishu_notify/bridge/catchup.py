@@ -9,6 +9,7 @@ from typing import Any
 from feishu_notify.bridge.dispatch import run_dispatch
 from feishu_notify.bridge.listen import dm_self_user_id
 from feishu_notify.bridge.state import (
+    claim_message,
     clear_in_flight,
     is_in_flight,
     load_dispatched_ids,
@@ -202,6 +203,9 @@ def run_catch_up(
         mid = str(event.get("message_id") or "")
         print(f"[bridge] catch-up 补跑 message_id={mid} {preview!r}", file=sys.stderr, flush=True)
         if dry_run:
+            continue
+        if mid and claim_message(mid) != "claimed":
+            print(f"[bridge] catch-up 跳过已占住的 message_id={mid}", file=sys.stderr, flush=True)
             continue
         try:
             result = run_dispatch(

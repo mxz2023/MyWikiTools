@@ -39,10 +39,9 @@ from feishu_notify.bridge.dispatch import (
 )
 from feishu_notify.bridge.listen import ALL_INBOUND_EVENTS, run_listen
 from feishu_notify.bridge.state import (
+    claim_message,
     clear_all_in_flight,
     clear_in_flight,
-    is_dispatched,
-    is_in_flight,
 )
 from feishu_notify.bridge.inbound_policy import inbound_read_only
 from feishu_notify.harnesses.codex import clear_thread, get_thread_id, list_sessions, session_key
@@ -234,10 +233,11 @@ def _invoke_listen(
         )
 
         def _on_event(event_key: str, event: dict[str, Any]) -> None:
-            if event_key == "im.message.receive_v1":
+            if event_key == "im.message.receive_v1" and not dispatch_dry_run:
                 mid = str(event.get("message_id") or "").strip()
-                if mid and (is_dispatched(mid) or is_in_flight(mid)):
-                    reason = "处理中" if is_in_flight(mid) else "已处理"
+                status = claim_message(mid) if mid else "claimed"
+                if status != "claimed":
+                    reason = "处理中" if status == "in_flight" else "已处理"
                     print(
                         f"[bridge] 跳过{reason} message_id={mid}（WebSocket 重放）",
                         file=sys.stderr,

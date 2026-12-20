@@ -15,13 +15,13 @@ Monorepo of small **CLI tools** (each installable with **pipx**). Agent **Skills
 | Xiaomi Mi Fitness | `mfp`, `mi-fitness` | [`tools/mi-fitness-cli/`](tools/mi-fitness-cli/) | [README](tools/mi-fitness-cli/README.md) |
 | Xunji | `xj`, `xunji` | [`tools/xunji-cli/`](tools/xunji-cli/) | [README](tools/xunji-cli/README.md) |
 | Vehicle Restriction | `vehicle-restriction` | [`tools/vehicle-restriction-cli/`](tools/vehicle-restriction-cli/) | [README](tools/vehicle-restriction-cli/README.md) |
-| iOS app sync (iCTRL) | `ias`, `ictrl-app-sync` | [`tools/ictrl-app-sync/`](tools/ictrl-app-sync/) | [README](tools/ictrl-app-sync/README.zh.md) |
 | Agent Feishu outbound (FNP) | `fnotify`, `feishu-notify` | [`tools/feishu-notify-cli/`](tools/feishu-notify-cli/) | [README](tools/feishu-notify-cli/README.md) |
 | English video to Chinese subtitles | `video-to-srt` | [`tools/video-to-srt-cli/`](tools/video-to-srt-cli/) | [README](tools/video-to-srt-cli/README.md) |
 | SRT merged into a video | `stv`, `srt-to-video` | [`tools/srt-to-video-cli/`](tools/srt-to-video-cli/) | [README](tools/srt-to-video-cli/README.md) |
 | SRT spoken as audio | `sta`, `srt-to-audio` | [`tools/srt-to-audio-cli/`](tools/srt-to-audio-cli/) | [README](tools/srt-to-audio-cli/README.md) |
 | Cut a span from audio | `acut`, `audio-cut` | [`tools/audio-cut-cli/`](tools/audio-cut-cli/) | [README](tools/audio-cut-cli/README.md) |
 | Audio extracted from a video | `vea`, `video-extract-audio` | [`tools/video-extract-audio-cli/`](tools/video-extract-audio-cli/) | [README](tools/video-extract-audio-cli/README.md) |
+| Read text aloud | `tts` | [`tools/tts-cli/`](tools/tts-cli/) | command `tts` |
 
 **Install Garmin CLI** (from a clone):
 

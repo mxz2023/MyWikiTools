@@ -13,18 +13,18 @@ CONSTANTS Jobs, MutantIgnoreOwned
 Sha == [j \in Jobs |-> IF j = "B" THEN "shaB" ELSE "shaA"]
 Stem == [j \in Jobs |-> "clip"]
 
-VARIABLES pc, names, chosen, srtTitles
+VARIABLES pc, names, chosen, srtTitles, reserved
 
-vars == <<pc, names, chosen, srtTitles>>
+vars == <<pc, names, chosen, srtTitles, reserved>>
 
 NoTitle == "none"
 Base == "clip"
 Alt == "clip-2"
 
 TitleTaken(title) ==
-  (* library.py _title_taken: an .srt whose name starts with "title.",
-     or a directory library/title. allocate_output_name creates neither. *)
-  title \in srtTitles
+  (* library.py _title_taken: an existing .srt, a library/title directory,
+     or a title already stored for this library under the cache titles file. *)
+  title \in srtTitles \/ title \in reserved
 
 Candidate(job) ==
   IF ~TitleTaken(Stem[job]) THEN Base ELSE Alt
@@ -36,11 +36,12 @@ Allocate(job) ==
   /\ \/ /\ ~MutantIgnoreOwned
         /\ Owned(job) /= NoTitle
         /\ chosen' = [chosen EXCEPT ![job] = Owned(job)]
-        /\ UNCHANGED <<names, srtTitles>>
+        /\ UNCHANGED <<names, srtTitles, reserved>>
      \/ /\ \/ MutantIgnoreOwned
            \/ Owned(job) = NoTitle
         /\ names' = [names EXCEPT ![Sha[job]] = Candidate(job)]
         /\ chosen' = [chosen EXCEPT ![job] = Candidate(job)]
+        /\ reserved' = reserved \cup {Candidate(job)}
         /\ UNCHANGED srtTitles
   /\ pc' = [pc EXCEPT ![job] = "write"]
 
@@ -48,13 +49,14 @@ WriteSrt(job) ==
   /\ pc[job] = "write"
   /\ srtTitles' = srtTitles \cup {chosen[job]}
   /\ pc' = [pc EXCEPT ![job] = "done"]
-  /\ UNCHANGED <<names, chosen>>
+  /\ UNCHANGED <<names, chosen, reserved>>
 
 Init ==
   /\ pc = [j \in Jobs |-> "alloc"]
   /\ names = [s \in {Sha[j] : j \in Jobs} |-> NoTitle]
   /\ chosen = [j \in Jobs |-> NoTitle]
   /\ srtTitles = {}
+  /\ reserved = {}
 
 Next ==
   \/ \E j \in Jobs: Allocate(j)
@@ -66,6 +68,7 @@ TypeOK ==
   /\ pc \in [Jobs -> {"alloc", "write", "done"}]
   /\ chosen \in [Jobs -> {NoTitle, Base, Alt}]
   /\ srtTitles \subseteq {Base, Alt}
+  /\ reserved \subseteq {Base, Alt}
 
 SameContentSameTitle ==
   \A j, k \in Jobs:

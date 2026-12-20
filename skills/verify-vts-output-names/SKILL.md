@@ -62,25 +62,17 @@ The helper runs:
 
 ## How to read the result
 
-`SameContentSameTitle` currently holds: a second path with the same sha reuses the first title.
+`allocate_output_name` writes the chosen title into the cache titles file for that library before it returns. `_title_taken` treats that record as taken, so two different videos named `clip.mp4` become `clip` and `clip-2` before either SRT exists. The same sha still reuses the first title. The subtitle folder stays free of that bookkeeping file.
 
-`DifferentContentDifferentTitle` currently fails. Counterexample in code words:
-
-1. `process_one` hashes `a/clip.mp4` and `allocate_output_name` returns `clip`, writing only `cache/<shaA>/output-names.json`.
-2. Before `write_srt_file` creates `字幕/clip.*.srt`, the folder worker hashes `b/clip.mp4`.
-3. `_title_taken("clip")` looks for `字幕/clip.*.srt` or a `library/clip` directory. Neither exists yet.
-4. The second video also receives `clip`.
-5. Both later write the same SRT paths.
-
-The Python probe prints `FINDING:` for that collision. That finding stays a finding. Do not weaken `DifferentContentDifferentTitle` to make TLC pass. Do not change product code unless the user asks.
+`DifferentContentDifferentTitle` and `SameContentSameTitle` both hold on the current model. Do not weaken either property to make TLC pass.
 
 The mutant config must fail `SameContentSameTitle`. If the mutant passes, the check is not able to fail and is not trustworthy.
 
-A TLC failure of `SameContentSameTitle` on the current config, or a Python `FINDING` that the same content got two titles, is a real bug or a model that no longer matches the code. Re-read `allocate_output_name` before editing the spec.
+A TLC failure on the current config, or a Python `FINDING`, means the code and the model disagree. Re-read `allocate_output_name` before editing the spec.
 
 ## Scratch proof that the check can fail
 
-On a scratch copy of `library.py`, skip the `if owned:` reuse branch so every call picks a new candidate. Rerun the helper. After the dummy SRT exists, the Python same-content probe must print `FINDING: the same content received two titles.` Restore the file. The current finding on different contents must still be present.
+On a scratch copy of `library.py`, skip the `if owned:` reuse branch so every call picks a new candidate. Rerun the helper. After the dummy SRT exists, the Python same-content probe must print `FINDING: the same content received two titles.` Restore the file. Different contents must still print `OK`.
 
 ## Helpers
 

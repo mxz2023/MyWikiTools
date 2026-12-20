@@ -1,4 +1,5 @@
 """Stable subtitle file names under ~/MyResource/字幕."""
+import hashlib
 import json
 import shutil
 import threading
@@ -58,13 +59,49 @@ def _owned_titles(names: dict[str, str]) -> list[str]:
     return found
 
 
-def _title_taken(library: Path, title: str) -> bool:
+def _reservations_path(library: Path) -> Path:
+    key = hashlib.sha256(str(library.resolve()).encode()).hexdigest()
+    return cache_root() / "titles" / key / "titles.json"
+
+
+def _load_reservations(library: Path) -> dict[str, str]:
+    path = _reservations_path(library)
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    raw = data.get("titles") if isinstance(data, dict) else None
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(title): str(owner)
+        for title, owner in raw.items()
+        if isinstance(title, str) and isinstance(owner, str)
+    }
+
+
+def _remember_title(library: Path, title: str, sha: str) -> None:
+    titles = _load_reservations(library)
+    if titles.get(title) == sha:
+        return
+    if title in titles:
+        return
+    titles[title] = sha
+    atomic_write_json(_reservations_path(library), {"version": 1, "titles": titles})
+
+
+def _title_taken(library: Path, title: str, sha: str) -> bool:
     folder = library / SUBTITLE_DIR
     prefix = f"{title}."
     if folder.is_dir() and any(path.is_file() and path.suffix.lower() == ".srt"
                                and path.name.startswith(prefix) for path in folder.iterdir()):
         return True
-    return (library / title).exists()
+    if (library / title).exists():
+        return True
+    owner = _load_reservations(library).get(title)
+    return owner is not None and owner != sha
 
 
 def _remove_subtitle_dir(directory: Path) -> None:
@@ -81,6 +118,7 @@ def allocate_output_name(library: Path, video: Path, fingerprint: dict) -> str:
     with _OUTPUT_NAME_LOCK:
         names = load_output_names(fingerprint)
         source = str(video.resolve())
+        sha = str(fingerprint["sha256"])
         owned = _owned_titles(names)
         if owned:
             chosen = owned[0]
@@ -91,16 +129,18 @@ def allocate_output_name(library: Path, video: Path, fingerprint: dict) -> str:
             if updated != names:
                 atomic_write_json(output_names_path(fingerprint),
                                   {"version": 1, "dirs": updated})
+            _remember_title(library, chosen, sha)
             return chosen
         base = subtitle_dir_name(video)
         candidate = base
         number = 2
-        while _title_taken(library, candidate):
+        while _title_taken(library, candidate, sha):
             candidate = f"{base}-{number}"
             number += 1
         (library / SUBTITLE_DIR).mkdir(parents=True, exist_ok=True)
         atomic_write_json(output_names_path(fingerprint),
                           {"version": 1, "dirs": {source: candidate}})
+        _remember_title(library, candidate, sha)
         return candidate
 
 def existing_srt_outputs(root: Path, video: Path, model_name: str,

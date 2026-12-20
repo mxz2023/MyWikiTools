@@ -73,6 +73,31 @@ def is_in_flight(message_id: str) -> bool:
     return (message_id or "").strip() in load_in_flight_ids()
 
 
+def claim_message(message_id: str) -> str:
+    """Claim one message under the file lock. Return claimed, in_flight, or dispatched."""
+    mid = (message_id or "").strip()
+    if not mid:
+        return "claimed"
+    status = "claimed"
+
+    def _mut(data: dict[str, list[str]]) -> dict[str, list[str]]:
+        nonlocal status
+        ids = set(data.get("message_ids") or [])
+        flight = set(data.get("in_flight") or [])
+        if mid in ids:
+            status = "dispatched"
+            return data
+        if mid in flight:
+            status = "in_flight"
+            return data
+        flight.add(mid)
+        status = "claimed"
+        return {"message_ids": sorted(ids), "in_flight": sorted(flight)}
+
+    _with_lock(_mut)
+    return status
+
+
 def mark_dispatched(message_id: str) -> None:
     mid = (message_id or "").strip()
     if not mid:
