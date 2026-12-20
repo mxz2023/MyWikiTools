@@ -13,6 +13,7 @@ Nodes, in order:
 Ctrl+C during hashing, a slice, or a translation command is a stop, not a failure.
 """
 import os
+import shutil
 import time
 from datetime import datetime
 from pathlib import Path
@@ -56,8 +57,14 @@ def process_one(video: Path, args, library: Path, languages: list[str]) -> dict:
     resolved_source = str(video.resolve())
     previous_sources = [source for source in sources if source != resolved_source]
     missing = [language for language in languages if language not in known_outputs]
+    if args.output is not None and args.output.exists() and not args.force:
+        raise OutputExistsError(f"输出已存在：{args.output}；如需覆盖，使用 --force")
     if not missing and not args.force:
         outputs = [known_outputs[language].resolve() for language in languages]
+        if args.output is not None:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(known_outputs[languages[0]], args.output)
+            outputs[0] = args.output.resolve()
         remember_source(item, fingerprint, model_name, video)
         report_skipped(video, previous_sources, outputs)
         result = {"status": "skipped", "video": str(video),
@@ -67,8 +74,6 @@ def process_one(video: Path, args, library: Path, languages: list[str]) -> dict:
         return result
 
     progress(f"转写，开始 {colorize(datetime.now().strftime('%H:%M:%S'))}")
-    if args.output is not None and args.output.exists() and not args.force:
-        raise OutputExistsError(f"输出已存在：{args.output}；如需覆盖，使用 --force")
 
     item.mkdir(parents=True, exist_ok=True)
     checkpoint_file = checkpoint_path(item)

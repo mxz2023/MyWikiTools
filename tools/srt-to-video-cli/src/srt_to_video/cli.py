@@ -178,7 +178,7 @@ def _merge(
     srt_for_ffmpeg = srt
     temp_srt: Path | None = None
     if mode == "burn":
-        source_srt = srt.read_text(encoding="utf-8")
+        source_srt = srt.read_text(encoding="utf-8-sig")
         try:
             adjusted, split_count, wrap_count = prepare_srt_for_burn(
                 source_srt,
@@ -229,7 +229,7 @@ def _merge(
     try:
         command = build_ffmpeg_command(plan)
     except ToolError:
-        if temp_srt is not None:
+        if temp_srt is not None and not dry_run:
             temp_srt.unlink(missing_ok=True)
         raise
     payload = {
@@ -264,7 +264,7 @@ def _merge(
             )
         _emit(payload, json_output, command)
     finally:
-        if temp_srt is not None:
+        if temp_srt is not None and not dry_run:
             temp_srt.unlink(missing_ok=True)
 
 

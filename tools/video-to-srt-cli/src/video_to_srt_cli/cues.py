@@ -95,8 +95,7 @@ def normalize_cues(cues: list[Cue]) -> list[Cue]:
             previous = merged[-1]
             heard = _heard(cue)
             previous_heard = _heard(previous)
-            same_text = (heard.casefold() in previous_heard.casefold()
-                         or previous_heard.casefold() in heard.casefold())
+            same_text = heard.casefold() == previous_heard.casefold()
             close_start = cue.start - previous.start <= 0.6
             if same_text and close_start:
                 if len(heard) > len(previous_heard):

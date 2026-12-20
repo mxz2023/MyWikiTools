@@ -24,7 +24,8 @@ def parse_srt(content: str) -> list[SrtCue]:
     blocks = re.split(r"\n\s*\n", content)
     cues: list[SrtCue] = []
     time_re = re.compile(
-        r"(\d{2}):(\d{2}):(\d{2}),(\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2}),(\d{3})"
+        r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*"
+        r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})"
     )
     for block in blocks:
         lines = [line.strip() for line in block.split("\n") if line.strip()]
@@ -106,17 +107,24 @@ def split_cue_clauses(text: str) -> list[str]:
 
 
 def subdivide_timing(cue: SrtCue, parts: list[str]) -> list[SrtCue]:
-    duration = max(cue.end - cue.start, 0.001)
+    duration = max(cue.end - cue.start, 0.0)
     weights = [max(len(part), 1) for part in parts]
     total = sum(weights)
+    non_final = len(parts) - 1
+    floor_fits = non_final > 0 and non_final * _MIN_SUBCUE_SECONDS < duration
     cursor = cue.start
     out: list[SrtCue] = []
     for index, (part, weight) in enumerate(zip(parts, weights)):
-        if index == len(parts) - 1:
+        if index == non_final:
             end = cue.end
         else:
             share = duration * weight / total
-            end = min(cue.end, cursor + max(share, _MIN_SUBCUE_SECONDS))
+            end = cursor + share
+            if floor_fits and cursor + _MIN_SUBCUE_SECONDS < cue.end:
+                end = max(end, cursor + _MIN_SUBCUE_SECONDS)
+            if end >= cue.end:
+                end = cursor + share
+            end = min(end, cue.end)
         out.append(SrtCue(start=cursor, end=end, text=part))
         cursor = end
     if out:
